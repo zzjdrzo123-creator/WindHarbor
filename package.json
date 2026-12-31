@@ -4,6 +4,8 @@
   "private": true,
   "description": "风港 · 两人商队牌，支持离线和在线房间",
   "scripts": {
+    "build:worker": "node scripts/build-worker.mjs",
+    "start": "node server/local.mjs",
     "test": "node --test tests/*.test.mjs"
   },
   "engines": { "node": ">=22.13" }
