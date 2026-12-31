@@ -2,7 +2,7 @@
 const R=makeRules(), AI=makeBot(R), A=makeArt();
 const {icon,use,front,back}=A;
 const SFX=makeTableAudio(),FX=makeHarborEffects(R);
-const RADIO=makeHarborRadio(SFX,refreshRadio);
+const RADIO=makeHarborRadio(SFX,refreshRadio,refreshPosition);
 const $=id=>document.getElementById(id), one=(q,n=document)=>n.querySelector(q), all=(q,n=document)=>[...n.querySelectorAll(q)];
 const ui=$('root'),panel=$('overlay'), levels=['简单','普通','困难'], names=['水手','船长','领航员'];
 const text=x=>String(x).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -98,7 +98,7 @@ function soundBtn(){
 }
 function radioBtn(){
  return '<button class="radio-dial" data-do="radio" aria-label="风港电台，背景音乐设置" title="风港电台">'+
-   '<span aria-hidden="true">'+arr(5,()=>'<i></i>')+'</span><b>'+(RADIO.playing?RADIO.track.name:'风港电台')+'</b></button>';
+   '<span aria-hidden="true">'+arr(5,()=>'<i></i>')+'</span><b>'+text(RADIO.playing?RADIO.track.name:'风港电台')+'</b></button>';
 }
 function toggle(field,label,desc=''){
  return '<button class="setting spread" role="switch" aria-checked="'+pref[field]+'" data-toggle="'+field+'"><span><b>'+label+'</b>'+
@@ -109,11 +109,39 @@ function levelField(music){
  return '<label class="mix-level"><span>'+name+'音量</span><input type="range" min="0" max="100" step="1" id="'+(music?'music-volume':'mix-volume')+
    '" value="'+val+'" aria-label="'+name+'音量"><output id="'+(music?'music-value':'level-value')+'">'+val+'%</output></label>';
 }
+function elapsedRadioTime(seconds){
+ const whole=Math.floor(Math.max(0,seconds));
+ const two=value=>String(value).padStart(2,'0');
+ const hours=Math.floor(whole/3600),minutes=Math.floor(whole/60)%60;
+ return (hours?hours+':'+two(minutes):minutes)+':'+two(whole%60);
+}
+function refreshPosition(){
+ const slider=$('station-seek');
+ if(!slider||!RADIO.broadcast||!panel.open)return;
+ const now=RADIO.position,total=RADIO.duration;
+ const position=elapsedRadioTime(now),length=total?elapsedRadioTime(total):'–:––';
+ if(!slider.matches(':active')){
+   slider.max=String(total||1);
+   slider.value=String(now);
+   slider.disabled=!total;
+   slider.setAttribute('aria-valuetext',position+' / '+length);
+   $('station-now').textContent=position;
+ }
+ $('station-length').textContent=length;
+}
 function radioContent(){
+ const station=RADIO.broadcast;
+ const transport=station?'<button data-do="next-track" class="bare" title="从头播放电台" aria-label="从头播放电台">'+icon('redo',16)+'从头</button>':
+   '<button data-do="next-track" class="bare" title="播放下一首">'+icon('swap',16)+'换曲</button>';
+ const progress=station?'<div class="station-position"><span id="station-now">0:00</span>'+
+   '<input id="station-seek" type="range" min="0" max="1" value="0" step="any" disabled aria-label="电台播放进度">'+
+   '<span id="station-length">–:––</span></div>':'';
+ const mode=RADIO.hasStation?'<div class="station-source"><span>'+(station?'整段循环':'曲目轮播')+'</span>'+
+   '<button class="bare" data-do="switch-radio">'+icon('swap',15)+(station?'切换到怀旧歌单':'切回新维加斯电台')+'</button></div>':'';
  return (pref.muted?'<button class="unmute bare" data-do="volume">'+icon('mute',16)+' 全部静音中 · 恢复声音</button>':'')+
    toggle('music','背景音乐')+
-   '<div class="radio-strip"><i class="record" aria-hidden="true"></i><div class="track-name"><b id="song-name"></b><small id="song-artist"></small></div>'+
-   '<button data-do="next-track" class="bare" title="播放下一首">'+icon('swap',16)+'换曲</button></div>'+levelField(true);
+   '<div class="radio-box"><div class="radio-strip"><i class="record" aria-hidden="true"></i><div class="track-name"><b id="song-name"></b><small id="song-artist"></small></div>'+
+   transport+'</div>'+progress+mode+'</div>'+levelField(true);
 }
 function refreshRadio(){
  document.body.classList.toggle('broadcasting',RADIO.playing);
@@ -122,7 +150,9 @@ function refreshRadio(){
  if(!$('song-name'))return;
  const track=RADIO.track;
  $('song-name').textContent=track.title;
- $('song-artist').textContent=RADIO.unavailable?'暂时无法播放，请换曲重试':track.year+' · '+track.artist;
+ $('song-artist').textContent=RADIO.unavailable?(RADIO.broadcast?'电台连接失败，点「从头」重试':'暂时无法播放，请换曲重试'):
+   RADIO.broadcast?'歌曲与电台旁白':track.year+' · '+track.artist;
+ refreshPosition();
 }
 function settingsContent(){
  return radioContent()+toggle('sound','操作音效','洗牌、落牌、特殊牌和倒数提醒')+levelField(false)+
@@ -146,7 +176,10 @@ function refreshSettings(){
 }
 panel.addEventListener('input',event=>{
  const el=event.target;
- if(el.id==='mix-volume'){
+ if(el.id==='station-seek'){
+   $('station-now').textContent=elapsedRadioTime(Number(el.value));
+   el.setAttribute('aria-valuetext',$('station-now').textContent+' / '+$('station-length').textContent);
+ }else if(el.id==='mix-volume'){
    pref.volume=Number(el.value);SFX.volume(pref.volume);
    $('level-value').textContent=pref.volume+'%';
  }else if(el.id==='music-volume'){
@@ -156,7 +189,9 @@ panel.addEventListener('input',event=>{
  }
 });
 panel.addEventListener('change',event=>{
- if(event.target.id==='mix-volume'||event.target.id==='music-volume'){
+ if(event.target.id==='station-seek'){
+   RADIO.seek(Number(event.target.value));
+ }else if(event.target.id==='mix-volume'||event.target.id==='music-volume'){
    savePref();
    if(event.target.id==='mix-volume')sound('flip');
  }
@@ -683,6 +718,10 @@ function dispatch(act){
   case 'volume':toggleSetting('muted');break;
   case 'radio':radioSettings();break;
   case 'next-track':nextTrack();break;
+  case 'switch-radio':
+   RADIO.switchSource();refreshSettings();
+   one('[data-do="switch-radio"]',panel)?.focus({preventScroll:true});
+   break;
   case 'theme':toggleSetting('night');break;
   case 'new':start();break;
   case 'resume':enterGame();break;

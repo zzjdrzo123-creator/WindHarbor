@@ -32,28 +32,35 @@ export function staticResponse(req,read){
   const headers={
     'Content-Type':type,
     'Cache-Control':/^(image|audio)\//.test(type)?'public, max-age=86400':'no-cache',
-    'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'",
+    'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'",
     'Referrer-Policy':'no-referrer',
     'X-Content-Type-Options':'nosniff',
     'Permissions-Policy':'camera=(), microphone=(), geolocation=()'
   };
   if(!type.startsWith('audio/'))return new Response(req.method==='HEAD'?null:read(file),{headers});
+  const bytes=read(file);
+  const {status,first,last,headers:range}=audioRange(req,bytes.length);
+  return new Response(req.method==='HEAD'||status===416?null:bytes.subarray(first,last+1),
+    {status,headers:{...headers,...range}});
+}
+
+// Long recordings can be streamed from disk without buffering the full file.
+export function audioRange(req,size){
   // Safari starts media with a two-byte probe. Support a single byte
   // interval (including suffix requests) with the same paths on both hosts.
-  const bytes=read(file),size=bytes.length;
-  headers['Accept-Ranges']='bytes';
-  headers['Content-Length']=String(size);
-  if(req.method==='HEAD')return new Response(null,{headers});
+  const headers={'Accept-Ranges':'bytes','Content-Length':String(size)};
+  const full={headers,status:200,first:0,last:size-1};
+  if(req.method==='HEAD')return full;
   const range=req.headers.get('range')?.trim().match(/^bytes=(\d*)-(\d*)$/i);
-  if(!range||(!range[1]&&!range[2]))return new Response(bytes,{headers});
+  if(!range||(!range[1]&&!range[2]))return full;
   const start=range[1]?Number(range[1]):Math.max(0,size-Number(range[2]));
   const end=range[1]&&range[2]?Math.min(size-1,Number(range[2])):size-1;
   if(start>end||start>=size){
     headers['Content-Range']='bytes */'+size;
     headers['Content-Length']='0';
-    return new Response(null,{status:416,headers});
+    return {status:416,headers};
   }
   headers['Content-Length']=String(end-start+1);
   headers['Content-Range']='bytes '+start+'-'+end+'/'+size;
-  return new Response(bytes.subarray(start,end+1),{status:206,headers});
+  return {status:206,first:start,last:end,headers};
 }

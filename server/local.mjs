@@ -1,12 +1,13 @@
 import {createServer} from 'node:http';
-import {readFileSync,mkdirSync} from 'node:fs';
+import {pipeline} from 'node:stream/promises';
+import {readFileSync,mkdirSync,createReadStream,statSync} from 'node:fs';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import makeRules from '../engine.js';
 import {roomStore} from './storage.mjs';
 import {handleRoom} from './rooms.mjs';
-import {staticResponse} from './static.mjs';
+import {staticResponse,audioRange} from './static.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const R=makeRules();
@@ -22,6 +23,9 @@ export function localStore(file=':memory:'){
 }
 export function localServer(file){
   const {store,db}=localStore(file);
+  // Only a specially prepared copy of index.html enables this one local
+  // file. An audio file dropped into an ordinary checkout stays private.
+  const bundled=readFileSync(resolve(root,'index.html'),'utf8').includes('<meta name="windharbor-radio"');
   const server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://localhost');
@@ -30,6 +34,17 @@ export function localServer(file){
         options.body=req;options.duplex='half';
       }
       const request=new Request(url,options);
+      if(bundled&&url.pathname==='/assets/radio/station.m4a'&&['GET','HEAD'].includes(req.method)){
+        const path=resolve(root,'assets/radio/station.m4a');
+        const stat=statSync(path,{throwIfNoEntry:false});
+        if(!stat?.isFile()||!stat.size){res.writeHead(404);res.end();return}
+        const {first,last,headers,status}=audioRange(request,stat.size);
+        res.writeHead(status,{...headers,'Content-Type':'audio/mp4','Cache-Control':'private, no-cache',
+          'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
+        if(req.method==='HEAD'||status===416){res.end();return}
+        await pipeline(createReadStream(path,{start:first,end:last}),res).catch(()=>res.destroy());
+        return;
+      }
       const response=url.pathname==='/api/room'
         ?await handleRoom(request,R,store,req.socket.remoteAddress)
         :staticResponse(request,name=>readFileSync(resolve(root,name)));

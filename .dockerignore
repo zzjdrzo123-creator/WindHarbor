@@ -11,3 +11,4 @@
 **/.env*
 **/*.sqlite*
 **/*.log
+assets/radio/station.m4a

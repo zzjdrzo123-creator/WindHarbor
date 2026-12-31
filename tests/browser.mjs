@@ -12,6 +12,13 @@ const browser=await chromium.launch({headless:true});
 const errors=[],rng=random(923),bot=makeBot(R);
 const click=(page,action)=>page.locator('[data-do="'+action+'"]').first().click();
 const seated=(page,n)=>page.waitForFunction(n=>net.current?.game&&net.current.number===n&&document.body.dataset.page==='game',n);
+async function playOpeningCard(page){
+  // Hand order is shuffled. A face card cannot start a caravan.
+  await page.waitForFunction(()=>choices.some(m=>m.kind==='open'));
+  const card=await page.evaluate(()=>choices.find(m=>m.kind==='open').id);
+  await page.locator('[data-hand="'+card+'"]').click();
+  await page.locator('[data-move]').first().click();
+}
 async function setup(mobile=false){
   const ctx=await browser.newContext({
     viewport:mobile?{width:390,height:844}:{width:1366,height:768},
@@ -31,8 +38,7 @@ try{
   await host.goto(url);
   await click(host,'practice');
   await click(host,'new');
-  await host.locator('[data-hand]:not(.transient)').first().click();
-  await host.locator('[data-move]').first().click();
+  await playOpeningCard(host);
   await host.waitForFunction(()=>g.step===2);
   await click(host,'home');
   const save=await host.evaluate(()=>localStorage.getItem('windharbor.game.v3'));
@@ -115,8 +121,7 @@ try{
   // Takebacks belong to the pair and require the other seat's approval.
   const author=players[1-start],approver=players[start];
   const initial=await author.evaluate(()=>g.hand[0]);
-  await author.locator('[data-hand]:not(.transient)').first().click();
-  await author.locator('[data-move]').first().click();
+  await playOpeningCard(author);
   await click(author,'ask-undo');
   await click(author,'accept');
   await approver.waitForSelector('#undo-offer:not([hidden])');

@@ -1,20 +1,31 @@
 'use strict';
-// One reusable player streams one local track at a time. No third-party
-// requests, microphone, external player or preloading before interaction.
-// Original publication and recording information in assets/radio/README.md.
-function makeHarborRadio(mixer,onChange){
+// A station is a single long-form recording. Keep it on the same media
+// element across menus, games and rounds. No audio loads before interaction.
+function makeHarborRadio(mixer,onChange,onProgress=()=>{}){
  const tracks=[
    {id:'moments',title:'Pleasant Moments',name:'闲暇时光',artist:'Scott Joplin',year:1916},
    {id:'aloha',title:'Aloha ʻOe',name:'海湾告别',artist:'William Smith & Walter K. Kolomoku',year:1915},
    {id:'buffalo',title:'The Buffalo Rag',name:'水牛城拉格',artist:'Vess L. Ossman',year:1906}
  ];
+ const title=document.querySelector('meta[name="windharbor-radio"]')?.content;
+ const station=title?{id:'station',title,name:title}:null;
+ let broadcast=!!station;
+ const track=()=>broadcast?station:tracks[index];
+ const unavailable=()=>failed>=(broadcast?1:tracks.length);
+ const duration=()=>Number.isFinite(player?.duration)?player.duration:0;
+ function source(){
+   player.loop=broadcast;
+   player.src=broadcast?'assets/radio/station.m4a':'assets/radio/'+tracks[index].id+'.mp3';
+ }
  let unlocked=false,enabled=false,level=0,index=0,player=null,strip=null;
  let quiet=false,settling=false,restore=0,attempt=0,loading=false,failed=0;
  const wanted=()=>unlocked&&enabled&&level>0&&!document.hidden;
  const playing=()=>!!player&&!player.paused&&wanted();
  function gain(fade=.08){
    if(!player)return;
-   const amount=wanted()?level**1.34*(quiet||settling?.32:1):0;
+   // Match the louder station to the music library at playback only.
+   const trim=broadcast?.55:1;
+   const amount=wanted()?level**1.34*trim*(quiet||settling?.32:1):0;
    if(strip){
      const now=strip.context.currentTime;
      strip.gain.cancelScheduledValues(now);
@@ -27,12 +38,25 @@ function makeHarborRadio(mixer,onChange){
    player=new Audio();
    player.preload='none';
    try{strip=mixer.radioBus(player)}catch{/* Keep unprocessed playback. */}
-   player.addEventListener('playing',()=>{failed=0;onChange()});
+   player.addEventListener('playing',()=>{loading=false;failed=0;onChange()});
    player.addEventListener('pause',onChange);
-   player.addEventListener('ended',()=>next(false));
+   // Native loop avoids a playlist transition on the last frame. The
+   // ended handler is a fallback for engines that still dispatch ended.
+   player.addEventListener('ended',()=>{
+     if(!broadcast){next(false);return}
+     if(player.ended){player.currentTime=0;update()}
+   });
+   // Some WebKit media backends rewind at the loop point but pause
+   // without dispatching ended. Never override mute or a hidden page.
+   player.addEventListener('seeked',()=>{
+     if(broadcast&&player.loop&&player.paused&&player.currentTime<.25&&wanted())update();
+   });
+   for(const event of ['loadedmetadata','timeupdate','durationchange','emptied'])
+     player.addEventListener(event,()=>{if(broadcast)onProgress()});
    player.addEventListener('error',()=>{
-     loading=false;
-     if(++failed<tracks.length&&wanted())next(false);
+     if(!player.error)return;
+     loading=false;failed++;
+     if(!unavailable()&&wanted())next(false);
      else onChange();
    });
  }
@@ -42,9 +66,9 @@ function makeHarborRadio(mixer,onChange){
      player?.pause();
      gain();onChange();return;
    }
-   if(failed>=tracks.length)return;
+   if(unavailable()){onChange();return}
    if(!player)create();
-   if(!player.getAttribute('src'))player.src='assets/radio/'+tracks[index].id+'.mp3';
+   if(!player.getAttribute('src')||player.error)source();
    const paused=player.paused;
    gain(paused?.21:.06);
    if(!paused||loading)return;
@@ -64,12 +88,30 @@ function makeHarborRadio(mixer,onChange){
      unlocked=true;update();
    }
  }
+ function changeSource(){
+   attempt++;loading=false;
+   if(player){player.pause();source()}
+   update();onChange();
+ }
  function next(manual=true){
    if(manual)failed=0;
+   if(broadcast){
+     if(!player||player.error)changeSource();
+     else{seek(0);update()}
+     return;
+   }
    index=(index+1)%tracks.length;
-   attempt++;loading=false;
-   if(player){player.pause();player.src='assets/radio/'+tracks[index].id+'.mp3'}
-   update();onChange();
+   changeSource();
+ }
+ function switchSource(){
+   if(!station)return;
+   failed=0;broadcast=!broadcast;
+   changeSource();
+ }
+ function seek(time){
+   if(!broadcast||!duration()||!Number.isFinite(time))return;
+   player.currentTime=Math.max(0,Math.min(time,duration()));
+   onProgress();
  }
  // Ease the radio down for the player's final five seconds and the
  // settlement bell. Neither duck changes the saved listening volume.
@@ -85,6 +127,8 @@ function makeHarborRadio(mixer,onChange){
  document.addEventListener('visibilitychange',update);
  window.addEventListener('pagehide',()=>player?.pause());
  window.addEventListener('pageshow',update);
- return {configure,unlock,next,settle,warning,get track(){return tracks[index]},
-   get playing(){return playing()},get unavailable(){return failed>=tracks.length}};
+ return {configure,unlock,next,switchSource,seek,settle,warning,hasStation:!!station,
+   get broadcast(){return broadcast},get track(){return track()},
+   get duration(){return duration()},get position(){return player?.currentTime||0},
+   get playing(){return playing()},get unavailable(){return unavailable()}};
 }

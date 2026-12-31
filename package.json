@@ -1,6 +1,6 @@
 {
   "name": "wind-harbor",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "description": "风港 · 两人商队牌，支持离线和在线房间",
   "scripts": {

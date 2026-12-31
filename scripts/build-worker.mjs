@@ -39,4 +39,24 @@ for(const name of Object.keys(publicFiles)){
   assert.equal(response.status,200);
   assert.ok(Buffer.from(await response.arrayBuffer()).equals(readFileSync(filename(name))),name+' differs after bundling');
 }
+// Exercise the optional streamed station without needing the recording
+// or credentials. Neither a file nor an upload endpoint is bundled.
+const stationPath='https://windharbor.test/assets/radio/station.m4a';
+const sample=Uint8Array.of(7,8,9,10);
+const store={
+  head:async()=>({size:sample.length,httpEtag:'"test"'}),
+  async get(key,{range}){
+    assert.ok(key.endsWith('.m4a'));
+    return {body:range?sample.slice(range.offset,range.offset+range.length):sample};
+  }
+};
+const env={BUCKET:store};
+assert.equal((await worker.fetch(new Request(stationPath),{})).status,404);
+assert.equal((await worker.fetch(new Request(stationPath,{method:'POST'}),env)).status,405);
+const home=await worker.fetch(new Request('https://windharbor.test/'),env);
+assert.match(await home.text(),/<meta name="windharbor-radio"/);
+const interval=await worker.fetch(new Request(stationPath,{headers:{range:'bytes=1-2'}}),env);
+assert.equal(interval.status,206);
+assert.equal(interval.headers.get('Content-Range'),'bytes 1-2/4');
+assert.deepEqual(new Uint8Array(await interval.arrayBuffer()),Uint8Array.of(8,9));
 console.log('Worker ready: '+Buffer.byteLength(bundle)+' bytes. All '+Object.keys(publicFiles).length+' assets verified.');

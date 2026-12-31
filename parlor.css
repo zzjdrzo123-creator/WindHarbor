@@ -332,7 +332,21 @@ button.draw-zone{justify-self:start;width:max-content;max-width:100%;border-radi
 .settings .setting small{margin-top:.24em;font-size:.88rem}
 .settings .mix-level,.radio-only .mix-level{padding:.35rem .22rem .82rem}
 .settings .mix-level+.setting{border-top:1px solid var(--hair)}
-.radio-strip{display:flex;gap:.88rem;align-items:center;padding:.6rem .83rem;border:1px solid #d8af7045;background:linear-gradient(110deg,#0a2225,#071d29);border-radius:.45rem;margin:0 0 .62rem}
+.radio-box{padding:.6rem .83rem;border:1px solid #d8af7045;background:linear-gradient(110deg,#0a2225,#071d29);border-radius:.45rem;margin:0 0 .62rem}
+.radio-strip{display:flex;gap:.88rem;align-items:center}
+.station-position,.station-source{display:flex;align-items:center;justify-content:space-between;gap:.74rem}
+.station-position{margin-top:.38rem;color:#d5e9e1;font-size:.9rem;font-variant-numeric:tabular-nums}
+.station-position span{min-width:3.68em}
+.station-position span:last-child{text-align:right}
+.station-position input{flex:1;min-width:0;height:2rem;accent-color:#eabe78;cursor:pointer;margin:0}
+.station-position input:disabled{cursor:default;opacity:.42}
+.station-source{color:#94d2bd;font-size:.88rem;border-top:1px solid #d8af7030;margin:.35rem 0 -.25rem;padding-top:.25rem}
+.station-source span{display:flex;gap:.52rem;align-items:center}
+.station-source span::before{content:"";width:.4rem;height:.4rem;border-radius:50%;background:#86a19d}
+.broadcasting .station-source span::before{background:#84e3bb;box-shadow:0 0 .55rem #8bf6ccaa}
+.station-source .bare{gap:.38rem;min-height:2.25rem;color:#ead1a2}
+.station-source .bare:hover{color:#ffdf96}
+.radio-box:has(.station-position) .track-name b{font-family:var(--ui);letter-spacing:.06em;color:#ffdfa3}
 .radio-strip button{flex:none;min-height:2.55rem;gap:.38rem}
 .record{flex:none;width:2.75rem;height:2.75rem;border-radius:50%;box-shadow:0 2px 6px #0008,0 0 0 1px #ba90418a;
  background:radial-gradient(circle,#031011 4%,#ffc770 5%,#b27840 27%,#211814 30%,transparent 31%),
@@ -353,13 +367,20 @@ button.draw-zone{justify-self:start;width:max-content;max-width:100%;border-radi
  .settings .mix-level{padding:.3rem .15rem .57rem}
  .settings .dialog-heading,.radio-only .dialog-heading{margin-bottom:.26rem}
  .settings .end,.radio-only .end{margin-top:.68rem}
- .radio-strip{gap:.58rem;padding:.52rem .59rem;margin-bottom:.38rem}
+ .radio-box{padding:.52rem .59rem;margin-bottom:.38rem}
+ .radio-strip{gap:.58rem}
+ .station-position,.station-source{gap:.6rem;font-size:.86rem}
+ .station-position{margin-top:.2rem}
+ .station-source{margin-top:.2rem;padding-top:.1rem}
+ .station-source .bare{min-height:2.4rem}
  .radio-strip .record{width:2.15rem;height:2.15rem}
  .track-name b{font-size:1.05rem}
  .radio-strip button{font-size:.92rem}
 }
 @media(max-width:370px){
  .radio-strip .record{display:none}
+ .station-source{font-size:.83rem}
+ .station-source span::before{display:none}
  .settings .setting b{font-size:1.01rem}
  .settings .end .btn{font-size:.94rem;padding:.7rem}
  .settings .mix-level{gap:.6rem}
@@ -372,7 +393,9 @@ button.draw-zone{justify-self:start;width:max-content;max-width:100%;border-radi
 @media(max-height:625px){
  .settings .modal-body{padding:.85rem 1rem}
  .settings .setting{padding:.48rem .16rem}
- .settings .setting[data-toggle="motion"] small,.settings .setting[data-toggle="fast"] small{display:none}
+ .settings .setting small{display:none}
+ .settings .setting{padding-block:.42rem}
+ .settings .end{margin-top:.42rem}
  .settings .mix-level{padding-bottom:.48rem}
  .settings .dialog-heading{padding-bottom:.38rem}
 }
