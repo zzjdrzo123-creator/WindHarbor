@@ -1,0 +1,13 @@
+*
+!index.html
+!/*.js
+!/*.css
+!assets/
+!assets/**
+!server/
+!server/**
+!drizzle/
+!drizzle/**
+**/.env*
+**/*.sqlite*
+**/*.log

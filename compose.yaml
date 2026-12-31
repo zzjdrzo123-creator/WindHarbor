@@ -1,0 +1,19 @@
+name: windharbor
+services:
+  game:
+    build: .
+    init: true
+    restart: unless-stopped
+    read_only: true
+    volumes:
+      - rooms:/var/lib/windharbor
+    ports:
+      - "127.0.0.1:8787:8787"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>r.json()).then(x=>process.exit(x.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+volumes:
+  rooms:

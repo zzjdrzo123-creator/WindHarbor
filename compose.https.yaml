@@ -1,0 +1,20 @@
+# Add this file only on a host with its own public domain.
+services:
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      game:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      HARBOR_DOMAIN: ${HARBOR_DOMAIN:?Set HARBOR_DOMAIN to the DNS name of this host}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls_data:/data
+      - tls_config:/config
+volumes:
+  tls_data:
+  tls_config:
