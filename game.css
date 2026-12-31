@@ -190,6 +190,7 @@ body:not([data-page="home"]) .vista::after {content:"";position:absolute;inset:0
 .reading {flex:0 0 clamp(55px,5.35vw,103px);display:flex;align-items:center;justify-content:center;gap:clamp(2px,.4vh,7px);flex-direction:column;min-width:0}
 .reading .total {font:bold clamp(29px,min(3.3vw,5.2vh),67px)/1 var(--number);font-variant-numeric:lining-nums;color:#f7eccf;transition:color .2s;text-shadow:0 2px 3px #0004}
 .reading .flag {font-size:.81rem;color:#c1d1cb}
+.reading .flag.forecast {color:#ffe59b}
 .reading .flag.won,.reading .total.won{color:#9af2c4}
 .reading .flag.over,.reading .total.over{color:#ffb491}
 .reading .direction {font:600 1rem var(--ui);display:flex;align-items:center;justify-content:center;gap:5px;line-height:1.05;color:#f2d392;margin-top:.15em}
@@ -462,11 +463,15 @@ button.reading:hover,button.reading:focus-visible{background:#0d232b55}
 .lobby-card h1 {font-size:clamp(28px,2.55vw,44px);letter-spacing:.13em;font-weight:500;color:#ffdfa3}
 .lobby-emblem {color:var(--gold);height:clamp(54px,10vh,120px);margin:.5rem auto 1.3rem}
 .lobby-emblem svg {height:100%}
-.seat-row {display:flex;align-items:center;justify-content:center;gap:.68rem;margin:1.2rem auto;color:var(--mint);font-size:1rem}
+.seat-row span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.seat-row .ico,.seat-row .dotsep {flex:none}
+.seat-row {display:flex;align-items:center;justify-content:center;white-space:nowrap;gap:.68rem;margin:1.2rem auto;color:var(--mint);font-size:1rem}
 .ticket {margin-top:1.1rem;padding:1.1rem;display:flex;align-items:center;justify-content:center;width:100%;gap:.85rem;color:#ffe0a7;border-block:1px solid var(--hair);background-color:#081c2675}
 .ticket strong {letter-spacing:.08em;font:600 clamp(19px,2vw,31px) var(--number);user-select:text}
 .ticket .ico {color:var(--gold)}
 .invite-box {margin-top:1.5rem}
+.share-actions {display:flex;align-items:center;gap:.6rem}
+.share-actions .btn {flex:1;white-space:nowrap;padding-inline:.65rem}
 .lobby-card p {line-height:1.68;color:#c9dad6;margin:1.3rem 0}
 .lobby-foot {display:flex;align-items:center;justify-content:space-between;gap:1rem;padding-top:1.1rem;border-top:1px solid var(--hair)}
 .net-badge {background:#254841;padding:.18rem .32rem;color:var(--mint);font:.84rem var(--ui);letter-spacing:0;border-radius:3px;display:inline-block;vertical-align:middle;margin-right:.46rem}

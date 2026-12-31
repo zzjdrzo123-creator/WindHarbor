@@ -228,3 +228,19 @@ test('投影隐藏弃牌、对方手牌与抽牌顺序，两边的行动坐标�
   assert.deepEqual(R.view(g),R.view(q));
   assert.deepEqual(R.project(g,0),R.project(q,0));
 });
+
+test('牌组码跨设备保留每一副的选择，拒绝误输、残缺或无法开局的牌组',()=>{
+  const full=R.pool.map(c=>c.id);
+  const custom=[...R.base().slice(3),53,54,107];
+  for(const deck of [R.base(),full,custom,full.slice(54),full.filter(id=>id%2)]){
+    const code=R.deckCode([...deck].reverse());
+    assert.match(code,/^WH1-([0-9A-F]{9}-){3}[0-9A-F]{2}$/);
+    assert.deepEqual(R.readDeckCode(code),deck);
+    assert.deepEqual(R.readDeckCode('  '+code.toLowerCase().replaceAll('-',' ')+'\n'),deck);
+    assert.equal(R.readDeckCode(code.slice(1)),null);
+    assert.equal(R.readDeckCode(code.slice(0,4)+(code[4]==='F'?'0':'F')+code.slice(5)),null);
+  }
+  assert.equal(R.deckCode([1,2]),'');
+  for(const bad of [undefined,42,'','WH1-'+'0'.repeat(29),'WH2'+R.deckCode(full).slice(3),'https://example.org/#room=ABCDE-ABCDE'])
+    assert.equal(R.readDeckCode(bad),null);
+});

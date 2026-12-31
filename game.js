@@ -320,6 +320,7 @@ function prompt(){
    if(R.opening(g))return '用 A～10 铺满自己的三路，铺牌期不补牌。';
    if(g.step===6)return '首牌已齐。选牌后可接牌或弃牌，也可以整队撤掉。';
    if(!g.draw[0].length)return '牌库已空，打出手牌或撤队。';
+   if(g.last?.p===1&&matchMedia('(max-width:1100px)').matches)return logText(g.last);
    if(g.score[0]===2&&g.score[1]===0)return '你领先两路，只差最后一路分出归属。';
    return '选手牌看落点，点分数查看明细。三路都有归属即结算。';
  }
@@ -328,7 +329,7 @@ function prompt(){
  if(R.opening(g))return R.number(pick)?R.title(c)+'　选择自己的空位，不补牌。':'铺牌期只能打 A～10。';
  if(!choices.some(m=>m.id===pick&&m.i>=0))return R.title(c)+' 没有合法落点。'+(g.draw[0].length?'可以另选一张或弃牌。':'请另选行动。');
  const detail={11:'移除目标及全部附牌',12:'反转队尾方向，改用'+R.suitNames[c.s],13:'让所选牌的计分翻倍',14:'选 A 清同花，选 2～10 清同点。双方都会受影响'};
- return R.title(c)+'　'+(R.number(pick)?'顺箭头或同花色接牌，不能紧接同点。':detail[c.r]+'。');
+ return R.title(c)+'　'+(R.number(pick)?'亮框内 → 表示打出后的点数。':detail[c.r]+'。');
 }
 function calcMark(board,t,i){
  const n=R.sum(board[t][i]),cap=R.caps[i],valid=R.weight(n,i),winner=R.leader(board,i);
@@ -358,9 +359,13 @@ function lane(t,i,highlight){
  const last=highlight&&g.last?.t===t&&g.last?.i===i;
  const who=(t?'对方':'我方')+R.ports[i];
  const tag=target?'div':'button';
+ const projected=target&&target.kind==='play'&&R.number(pick)?n+R.pool[pick].r:null;
+ const hint=projected===null?mark:'→ '+projected;
+ const forecast=projected===null?cl:projected>26?'over':R.weight(projected)?'won':'forecast';
+ const accessible=who+'，'+n+' 点'+(projected===null?'':'，放置后 '+projected+' 点');
  let html='<div id="lane-'+t+'-'+i+'" class="berth '+(t?'ai':'mine')+(target?' possible':'')+(last?' last-play':'')+'"'+
-   (target?targetAttrs(target):'')+' data-lane="'+t+'-'+i+'" aria-label="'+who+'，'+n+' 点">'+
-   '<'+tag+' class="reading" '+(target?'':'data-inspect="'+t+'-'+i+'" aria-label="查看'+who+'明细"')+'><span class="side-tag">'+(t?'对方':'我方')+'</span><span class="total '+cl+'">'+n+'</span><span class="flag '+cl+'">'+mark+'</span>'+
+   (target?targetAttrs(target):'')+' data-lane="'+t+'-'+i+'" aria-label="'+accessible+'">'+
+   '<'+tag+' class="reading" '+(target?'':'data-inspect="'+t+'-'+i+'" aria-label="查看'+who+'明细"')+'><span class="side-tag">'+(t?'对方':'我方')+'</span><span class="total '+cl+'">'+n+'</span><span class="flag '+forecast+'" data-hint="'+hint+'">'+hint+'</span>'+
    (l?'<span class="direction" title="'+R.suitNames[l.s]+R.dirs[l.d+1]+'">'+use('suit'+l.s,l.s%2?'red':'')+['↓','↕','↑'][l.d+1]+'</span>':'')+
    '</'+tag+'><div class="lane-cards '+(a.length>5?'crowded ':'')+(targeting?'targeting':'')+'" style="--cols:'+(a.length===2||a.length===4?2:3)+';--gaps:'+Math.max(1,a.length-1)+'">';
  if(!l){
@@ -466,7 +471,7 @@ function clearPreview(){
  if(page!=='game')return;
  all('.reading.being').forEach(s=>{
    const [t,i]=s.closest('.berth').dataset.lane.split('-').map(Number),m=calcMark(g.board,t,i);
-   s.classList.remove('being');one('.total',s).textContent=m.n;one('.flag',s).textContent=m.mark;
+   s.classList.remove('being');one('.total',s).textContent=m.n;one('.flag',s).textContent=one('.flag',s).dataset.hint||m.mark;
  });
  all('.around,.will-remove').forEach(b=>b.classList.remove('around','will-remove'));
  if($('guidance'))$('guidance').textContent=prompt();
@@ -559,6 +564,7 @@ document.addEventListener('click',e=>{
  }
  const el=e.target.closest('[data-do],[data-inspect],[data-target-index],[data-level],[data-hand],[data-move],[data-toggle],[data-pool],[data-pack],[data-slot]');
  if(!el||el.disabled)return;
+ clearTimeout(toastTimer);$('notice').classList.remove('visible');
  const data=el.dataset;
  if(data.inspect){inspectLane(...data.inspect.split('-').map(Number));return}
  if(data.targetIndex!=null){const m=choices[+data.targetIndex];closeBox(true);routeChoice(m);return}
@@ -615,7 +621,7 @@ function rows(){
 }
 function editor(){
  let title='<header class="editor-nav spread"><div class="cluster">'+icoBtn('leave','返回主菜单','back')+'<h2>我的牌组</h2></div>'+
-  '<div class="cluster">'+btn('resetDeck','标准牌组','redo')+btn('clearDeck','全部清空','bin')+icoBtn('rules','规则手册','book')+'</div></header>';
+  '<div class="cluster">'+btn('deck-code','牌组码','copy')+btn('resetDeck','标准<span class="wide-word">牌组</span>','redo')+btn('clearDeck','<span class="wide-word">全部</span>清空','bin')+icoBtn('rules','规则手册','book')+'</div></header>';
  let sidebar='<aside class="sidebar"><div class="shelf-title"><h3>牌组存档</h3><span class="muted">本机</span></div><div class="slots">'+
   arr(4,i=>'<button class="slot'+(i===draft.index?' chosen':'')+'" data-slot="'+i+'" title="'+text(pref.slots[i].label)+'">'+(i===pref.active?'◆ ':'')+(i+1)+'</button>')+
   '</div><label class="rename"><input aria-label="牌组名称" value="'+text(draft.label)+'" id="deck-name" maxlength="14">'+icon('edit',16)+'</label>'+
@@ -660,7 +666,47 @@ function editClick(el){
   el.classList.toggle('included',add);el.setAttribute('aria-pressed',String(add));editStats();
  }
 }
+function deckTransfer(){
+ const deck=[...draft.ids],code=R.deckCode(deck);
+ const content='<div class="join-form deck-transfer">'+
+  '<strong class="gold">当前选择 · '+deck.length+' 张</strong>'+
+  (code?'<div class="code-input"><input aria-label="当前牌组码" id="export-code" readonly value="'+code+'">'+btn('copy-deck','复制','copy')+'</div>':
+   '<small>当前选择还不能生成牌组码。'+text(R.checkDeck(deck))+'。</small>')+
+  '<small id="copy-message" role="status">牌组码只包含选中的牌，可以发给朋友，或带到其他设备使用。</small>'+
+  '<div class="or">导入到第 '+(draft.index+1)+' 套</div>'+
+  '<input aria-label="导入牌组码" id="import-code" placeholder="在此粘贴 WH1 开头的牌组码" autocomplete="off" spellcheck="false" maxlength="128">'+
+  '<small id="import-message" role="status">仅替换编辑中的选牌。点「保存并使用」才会写入本机。</small>'+
+  '<div class="cluster end">'+btn('dismiss','返回')+'<button data-do="import-deck" class="btn primary" disabled>导入选牌</button></div></div>';
+ openBox('牌组码',content,{kind:'narrow'});
+ const source=$('export-code'),field=$('import-code'),save=one('[data-do="import-deck"]');
+ source?.addEventListener('focus',()=>source.select());
+ field.addEventListener('input',()=>{
+   const ids=R.readDeckCode(field.value);
+   save.disabled=!ids;
+   const result=$('import-message');
+   result.className=ids?'mint':field.value.trim()?'coral':'';
+   result.textContent=ids?'共 '+ids.length+' 张，数字牌 '+R.countNumbers(ids)+' 张。导入后请保存。':
+     field.value.trim()?'牌组码无效，请检查是否复制完整。':'仅替换编辑中的选牌。点「保存并使用」才会写入本机。';
+ });
+ field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&!save.disabled)save.click()});
+}
+async function copyDeck(){
+ const field=$('export-code'),message=$('copy-message');
+ if(!field)return;
+ try{await navigator.clipboard.writeText(field.value);message.textContent='已复制牌组码。'}
+ catch{field.focus();field.select();message.textContent='已选中牌组码，请手动复制。'}
+}
+function importDeck(){
+ const ids=R.readDeckCode($('import-code')?.value);
+ if(!ids)return;
+ const use=()=>{closeBox(true);draft.ids=new Set(ids);draft.pack=ids[0]<54?0:1;editor();toast('已导入 '+ids.length+' 张。确认后点「保存并使用」。')};
+ if(dirty())confirmBox('替换当前选牌？','当前未保存的选牌将被替换，牌组名称会保留。','导入选牌',use);
+ else use();
+}
 function editAction(act){
+ if(act==='deck-code'){deckTransfer();return}
+ if(act==='copy-deck'){copyDeck();return}
+ if(act==='import-deck'){importDeck();return}
  if(act==='leave'){
   if(dirty())confirmBox('返回主菜单？','这次还没有保存的改动将被放弃。','放弃改动',menu);
   else menu();

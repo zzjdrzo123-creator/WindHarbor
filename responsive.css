@@ -257,3 +257,18 @@ body[data-page=home] {overflow-y:auto}
 @media(min-width:561px) and (max-width:1050px) and (orientation:landscape) {
  .lane-cards.targeting {overflow-x:auto;overflow-y:hidden;justify-content:safe center;padding:4px;scrollbar-width:none}
 }
+
+/* Let compact screens keep deck transfer and the handbook in one row. */
+.editor-nav .btn:has(.wide-word){gap:0}
+.editor-nav .btn:has(.wide-word) .ico{margin-right:.45em}
+.deck-transfer .code-input input{font-family:monospace}
+.deck-transfer .code-input button{padding-inline:.8rem}
+@media(max-width:479px){
+ .editor-nav .wide-word {display:none}
+ .editor-nav .btn {padding:.55rem .46rem}
+}
+@media(max-width:350px){
+ .editor-nav .btn {padding:.55rem .32rem}
+ .editor-nav .round {width:2.28rem;height:2.28rem}
+ .editor-nav .cluster {gap:.23rem}
+}

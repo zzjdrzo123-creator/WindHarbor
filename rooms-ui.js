@@ -66,12 +66,14 @@ async function enterRoom(action,code=''){
 function lobby(){
  navigate('lobby');
  const r=net.current;
+ const share=typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
+ const links=share?'<div class="share-actions">'+btn('copy-link','复制链接','link')+btn('share-link','分享邀请','players','primary')+'</div>':btn('copy-link','复制邀请链接','link','primary');
  ui.innerHTML='<main class="lobby">'+edge+'<section class="lobby-card">'+
    '<div class="spread"><button class="bare" data-do="home">'+icon('home')+'主菜单</button>'+soundBtn()+'</div>'+
    '<div class="lobby-emblem">'+use('compass')+'</div><h1>等待好友入座</h1>'+
    '<div class="seat-row">'+icon('players')+'<span>'+text(r.names[0])+'</span><i class="dotsep"></i>'+r.deckSize+' 张牌</div>'+
    '<button class="ticket" data-do="copy-code" title="点击复制房间码"><small>房间码</small><strong>'+net.format(r.code)+'</strong>'+icon('copy')+'</button>'+
-   '<div class="invite-box"><input id="invite-url" aria-label="邀请链接" readonly value="'+text(net.inviteUrl(r.code))+'">'+btn('copy-link','复制邀请链接','link','primary')+'</div>'+
+   '<div class="invite-box"><input id="invite-url" aria-label="邀请链接" readonly value="'+text(net.inviteUrl(r.code))+'">'+links+'</div>'+
    '<p id="waiting-note" role="status">把链接发给一位朋友。对方加入后自动开局，首局随机先手。</p>'+
    '<div class="lobby-foot"><button class="bare" data-do="close-room">关闭房间</button><small>24 小时无操作后过期</small></div>'+
    '</section></main>';
@@ -100,7 +102,11 @@ function roomStatus(){
  if(board){
    board.classList.toggle('syncing',net.busy||net.offline);
    board.setAttribute('aria-busy',String(net.busy));
-   if($('guidance')&&!one('.around'))$('guidance').textContent=prompt();
+   const guidance=$('guidance');
+   if(guidance&&!one('.around')){
+     const hint=prompt();
+     if(guidance.textContent!==hint)guidance.textContent=hint;
+   }
  }
  const peer=$('room-peer');
  if(peer)peer.textContent=net.offline?'网络中断，正在重连':room.peerOnline?'对方在线':'对方暂离，可用原浏览器重进';
@@ -155,8 +161,20 @@ async function copyInvite(onlyCode){
    toast(onlyCode?'已复制房间码':'邀请链接已复制，发给朋友即可');
  }catch{
    const input=$('invite-url');
-   if(input){input.focus();input.select()}
-   toast('已选中邀请链接，请手动复制');
+   if(!input)return;
+   input.focus();
+   if(onlyCode)input.setSelectionRange(input.value.length-payload.length,input.value.length);
+   else input.select();
+   toast(onlyCode?'已选中房间码，请手动复制':'已选中邀请链接，请手动复制');
+ }
+}
+async function shareInvite(){
+ const r=net.current;
+ if(!r||r.game)return;
+ try{
+   await navigator.share({title:'风港 · 好友联机',text:'来风港打一局商队牌吧！房间码 '+net.format(r.code),url:net.inviteUrl(r.code)});
+ }catch(e){
+   if(e.name!=='AbortError'&&net.current===r)toast('暂时无法分享，请点「复制链接」发给朋友。');
  }
 }
 function roomAction(act){
@@ -170,6 +188,7 @@ function roomAction(act){
  if(act==='join-room'){enterRoom('join');return}
  if(!net.current)return;
  if(act==='room-info')roomInfo();
+ if(act==='share-link')shareInvite();
  if(act==='copy-link'||act==='copy-code')copyInvite(act==='copy-code');
  if(act==='rematch')net.send('rematch',{ready:!net.current.requests[0]});
  if(act==='resign')confirmBox('确定认输？','认输后本局由对方获胜。你们仍可以在同一房间再来一局。','确认认输',()=>net.send('resign'));

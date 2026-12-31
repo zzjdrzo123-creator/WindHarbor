@@ -23,6 +23,28 @@ function makeRules(){
    if(countNumbers(ids)<3)return '每路都要一张首牌，请至少选 3 张 A–10';
    return '';
  }
+ // One bit per card, in both packs. A small check digit pair catches
+ // transcription mistakes. Codes include no player or room information.
+ function checksum(digits){
+   const sum=digits.reduce((n,x,i)=>n+x*(i+1),0);
+   return (sum%251).toString(16).padStart(2,'0').toUpperCase();
+ }
+ function deckCode(ids){
+   if(checkDeck(ids))return '';
+   const digits=Array(27).fill(0);
+   for(const id of ids)digits[id>>2]|=1<<(id%4);
+   const body=digits.map(x=>x.toString(16)).join('').toUpperCase();
+   return 'WH1-'+body.match(/.{9}/g).join('-')+'-'+checksum(digits);
+ }
+ function readDeckCode(input){
+   if(typeof input!=='string'||input.length>128)return null;
+   const code=input.replace(/[\s-]/g,'').toUpperCase();
+   if(!/^WH1[A-F0-9]{29}$/.test(code))return null;
+   const digits=[...code.slice(3,-2)].map(x=>parseInt(x,16));
+   if(checksum(digits)!==code.slice(-2))return null;
+   const ids=pool.filter(c=>digits[c.id>>2]&(1<<(c.id%4))).map(c=>c.id);
+   return checkDeck(ids)?null:ids;
+ }
  function shuffle(input,rng=Math.random){
    let a=input.slice();
    for(let i=a.length-1;i>0;i--){let j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]]}
@@ -237,7 +259,7 @@ function makeRules(){
      deckSizes:sides.map(t=>g.deckSizes[t]),score:sides.map(t=>g.score[t]),history,last:history.at(-1)||null,
      result:g.result?{winner:g.result.winner^seat,reason:g.result.reason}:null};
  }
- return {suits,suitNames,titles,types,ports,caps,dirs,pool,title,name,number,countNumbers,count,who,base,checkDeck,
+ return {suits,suitNames,titles,types,ports,caps,dirs,pool,title,name,number,countNumbers,count,who,base,checkDeck,deckCode,readDeckCode,
    shuffle,openingOrder,value,sum,weight,leader,standings,valid,opening,done,over:done,actor,status,create,fromOrders,
    key,legal,legalOpen,moves,apply,describe,play,save,restore,sane,view,project};
 }
