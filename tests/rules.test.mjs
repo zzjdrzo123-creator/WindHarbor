@@ -229,6 +229,33 @@ test('投影隐藏弃牌、对方手牌与抽牌顺序，两边的行动坐标�
   assert.deepEqual(R.project(g,0),R.project(q,0));
 });
 
+test('余牌只展示本人的固定点数和花色计数，同花同点合并，任何洗牌顺序都给出同一结果',()=>{
+  const full=R.pool.map(c=>c.id);
+  const g=R.fromOrders([full,R.base()]);
+  const count=R.stockCounts(g.draw[0]);
+  assert.equal(count.length,53);
+  assert.deepEqual(count,[...Array(8).fill(1),...Array(44).fill(2),4]);
+  assert.deepEqual(R.stockCounts([]),Array(53).fill(0));
+  for(const t of [0,1]){
+    const view=R.project(g,t);
+    assert.deepEqual(view.stockCounts,R.stockCounts(g.draw[t]));
+    assert.equal(view.stockCounts.reduce((a,b)=>a+b),view.draw[0].length);
+    const other=structuredClone(g);
+    other.draw[t].reverse();
+    other.draw[1-t]=other.draw[1-t].map(id=>(id+6)%108);
+    assert.deepEqual(R.project(other,t),view);
+  }
+  let next=g;
+  for(let i=0;i<6;i++)next=R.play(next,R.moves(next)[0]);
+  assert.deepEqual(R.project(next,0).stockCounts,count);
+  const discard=R.moves(next).find(m=>m.kind==='discard');
+  const after=R.play(next,discard);
+  count[8]--;
+  assert.deepEqual(R.project(after,0).stockCounts,count);
+  assert.deepEqual(R.project(next,1).stockCounts,R.project(after,1).stockCounts);
+  assert.deepEqual(R.stockCounts(g.draw[0]),R.project(g,0).stockCounts);
+});
+
 test('牌组码跨设备保留每一副的选择，拒绝误输、残缺或无法开局的牌组',()=>{
   const full=R.pool.map(c=>c.id);
   const custom=[...R.base().slice(3),53,54,107];

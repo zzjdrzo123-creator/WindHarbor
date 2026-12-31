@@ -3,8 +3,11 @@
 export function roomStore(sql){
   const read='SELECT code, revision, host, guest, seen_host, seen_guest, expires, ';
   return {
-    get(code,version=-1){
-      return sql.first(read+'CASE WHEN revision = ? THEN NULL ELSE payload END AS payload FROM rooms WHERE code = ?',version,code);
+    get(code,version=-1,now=Date.now()){
+      // Even a current client needs the full row when its clock just ran
+      // out. Legacy rooms have no deadline and remain untimed.
+      return sql.first(read+`CASE WHEN revision = ? AND NOT COALESCE(json_extract(payload,'$.deadline') <= ?,0)
+        THEN NULL ELSE payload END AS payload FROM rooms WHERE code = ?`,version,now,code);
     },
     byHost(host){
       return sql.first(read+'payload FROM rooms WHERE host = ?',host);

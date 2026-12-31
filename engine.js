@@ -245,22 +245,29 @@ function makeRules(){
      reserve:g.draw[p].slice().sort((a,b)=>a-b),otherSize:g.hand[1-p].length,
      otherDraw:g.draw[1-p].length,unseen:pool.filter(c=>!seen.has(c.id)).map(c=>c.id),choices:moves(g)};
  }
+ // A fixed histogram is independent of the order of every draw. Combine
+ // matching cards across packs and put all four jokers in the last bin.
+ function stockCounts(cards){
+   const counts=Array(53).fill(0);
+   for(const id of cards)counts[Math.min(52,id%54)]++;
+   return counts;
+ }
  // Public table projected into the recipient's coordinate system: self = 0.
  // Blank placeholders carry counts only. Never spread a private game here.
  function project(g,seat){
    const sides=[seat,1-seat];
    const history=g.history.map(a=>({
-     kind:a.kind,p:a.p^seat,t:a.t^seat,i:a.i,k:a.k,step:a.step,detail:a.detail,
+     kind:a.kind,p:a.p^seat,t:a.t^seat,i:a.i,k:a.k,step:a.step,detail:a.detail,automatic:!!a.automatic,
      id:a.kind==='discard'&&a.p!==seat?null:a.id
    }));
    const blanks=n=>Array(n).fill(null);
    return {version:3,starter:g.starter^seat,step:g.step,board:sides.map(t=>g.board[t]),
      hand:[g.hand[seat].slice(),blanks(g.hand[1-seat].length)],draw:sides.map(t=>blanks(g.draw[t].length)),
-     deckSizes:sides.map(t=>g.deckSizes[t]),score:sides.map(t=>g.score[t]),history,last:history.at(-1)||null,
+     stockCounts:stockCounts(g.draw[seat]),deckSizes:sides.map(t=>g.deckSizes[t]),score:sides.map(t=>g.score[t]),history,last:history.at(-1)||null,
      result:g.result?{winner:g.result.winner^seat,reason:g.result.reason}:null};
  }
  return {suits,suitNames,titles,types,ports,caps,dirs,pool,title,name,number,countNumbers,count,who,base,checkDeck,deckCode,readDeckCode,
    shuffle,openingOrder,value,sum,weight,leader,standings,valid,opening,done,over:done,actor,status,create,fromOrders,
-   key,legal,legalOpen,moves,apply,describe,play,save,restore,sane,view,project};
+   key,legal,legalOpen,moves,apply,describe,play,save,restore,sane,view,stockCounts,project};
 }
 if(typeof module!=='undefined'&&module.exports)module.exports=makeRules;

@@ -16,12 +16,13 @@ function table(t){
   const {db,store}=localStore();
   t.after(()=>db.close());
   const count=()=>db.prepare('SELECT count(*) AS total FROM rooms').get().total;
-  function browser(storage=new Map()){
+  function browser(storage=new Map(),clock=null){
     let drop='',timer=0;
     const location=new URL('https://game.test/?example=1');
     const listeners={},messages=[];
     const exports=runInNewContext(source+'\nmakeRoomClient',{
       AbortController,crypto,URL,location,
+      ...(clock?{performance:{now:()=>clock.tick},Date:{now:()=>clock.local}}:{}),
       localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
       history:{replaceState:(_a,_b,u)=>{location.href=u.href}},
       window:{addEventListener:(key,handler)=>{listeners[key]=handler}},
@@ -30,7 +31,7 @@ function table(t){
       fetch:async(path,init)=>{
         const lost=drop;drop='';
         if(lost==='request')throw new Error('offline');
-        const response=await handleRoom(new Request(new URL(path,location),init),R,store);
+        const response=await handleRoom(new Request(new URL(path,location),init),R,store,'local',clock?.server);
         if(lost==='response')throw new Error('offline');
         return response;
       }
@@ -109,4 +110,52 @@ test('服务端已落牌但客户端掉线，自动接回同一步且不重复�
   await actor.client.sync();
   assert.equal(actor.client.offline,false);
   assert.equal(actor.client.current.game.step,1);
+});
+
+test('双方时钟相差数小时，改本地时间或刷新仍按同一个截止时刻走',async t=>{
+  const {browser}=table(t);
+  const clock={tick:0,server:Date.now(),local:Date.now()+9*3600000};
+  const a=browser(new Map(),clock),b=browser(new Map(),clock);
+  await a.client.enter('create',{...own,turnSeconds:30});
+  assert.equal(a.client.remaining(),null);
+  const code=a.client.current.code;
+  await b.client.enter('join',{...peer,code});
+  await a.client.sync();
+  assert.equal(a.client.current.turnSeconds,30);
+  assert.equal(b.client.current.deadline,a.client.current.deadline);
+  assert.equal(a.client.remaining(),30000);
+  clock.tick+=20000;clock.server+=20000;clock.local-=16*3600000;
+  assert.equal(a.client.remaining(),10000);
+  const reload=browser(a.storage,clock);
+  await reload.client.enter('state',{code});
+  assert.equal(reload.client.remaining(),10000);
+  clock.tick+=10500;clock.server+=10500;
+  assert.equal(b.client.remaining(),0);
+  await b.client.sync();await reload.client.sync();
+  for(const client of [reload.client,b.client]){
+    assert.equal(client.current.game.step,0);
+    assert.equal(client.remaining(),29500);
+    assert.equal(client.current.extensions[client.current.game.starter],1);
+  }
+  clock.tick+=59500;clock.server+=59500;
+  await b.client.sync();await reload.client.sync();
+  for(const client of [reload.client,b.client]){
+    assert.equal(client.current.game.step,1);
+    assert.equal(client.current.game.last.automatic,true);
+    assert.equal(client.remaining(),30000);
+  }
+});
+
+test('不限时局重连后没有截止时刻或自动行动',async t=>{
+  const {browser}=table(t);
+  const a=browser(),b=browser();
+  await a.client.enter('create',{...own,turnSeconds:0});
+  const code=a.client.current.code;
+  await b.client.enter('join',{...peer,code});
+  const reload=browser(a.storage);
+  await reload.client.enter('state',{code});
+  assert.equal(reload.client.current.turnSeconds,0);
+  assert.equal(reload.client.current.game.step,0);
+  assert.equal(reload.client.remaining(),null);
+  assert.equal(b.client.remaining(),null);
 });

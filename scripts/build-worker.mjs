@@ -22,8 +22,8 @@ const assets={};
 for(const [name,type] of Object.entries(publicFiles)){
   assets[name]=readFileSync(filename(name),type.startsWith('text/')?'utf8':'base64');
 }
-const parts=['engine.js','server/storage.mjs','server/rooms.mjs','server/static.mjs'].map(path=>{
-  const code=read(path);
+const parts=['engine.js','ai.js','server/storage.mjs','server/rooms.mjs','server/static.mjs'].map(path=>{
+  const code=read(path).replace("import makeBot from '../ai.js';",'');
   assert.doesNotMatch(code,/^import /m);
   return code.replace(/^export (?=(async )?function |const )/gm,'');
 });

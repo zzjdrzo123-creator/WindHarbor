@@ -7,7 +7,12 @@ function makeRoomClient(events){
  const memory=new Map();
  const api='/api/room';
  let current=null,secret='',epoch=0,timer,busy=false,failures=0,polling=false;
- let retryCreate=null,lastChange=0;
+ let retryCreate=null,lastChange=0,offset=0;
+ // Server time projected onto a monotonic clock. Changing the system clock
+ // cannot extend a turn. A fresh sample arrives on every successful poll.
+ const tick=()=>typeof performance!=='undefined'?performance.now():Date.now();
+ const serverTime=()=>tick()+offset;
+ const remaining=()=>current?.deadline?Math.max(0,current.deadline-serverTime()):null;
  function parseCode(input){
    const raw=String(input||'').trim();
    const normalized=(raw.includes('#room=')?raw.split('#room=').pop():raw).replace(/[\s-]/g,'').toUpperCase();
@@ -27,7 +32,7 @@ function makeRoomClient(events){
  function remember(x,remove=false){
    getSeats();
    if(remove)memory.delete(x.code);
-   else memory.set(x.code,{code:x.code,secret,expires:x.expires,saved:Date.now(),pending:!!x.pending});
+   else memory.set(x.code,{code:x.code,secret,expires:x.serverNow?Date.now()+x.expires-x.serverNow:x.expires,saved:Date.now(),pending:!!x.pending});
    const items=[...memory.values()].sort((a,b)=>b.saved-a.saved).slice(0,12);
    try{localStorage.setItem(storageKey,JSON.stringify(items))}
    catch{events.notice('浏览器禁用了本地存储。请保留当前页面以免丢失席位。')}
@@ -49,6 +54,7 @@ function makeRoomClient(events){
  }
  function onlineError(status,message){return Object.assign(new Error(message),{status})}
  async function request(body,key){
+   const sent=tick();
    const controller=new AbortController(),clock=setTimeout(()=>controller.abort(),11000);
    try{
      const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-Harbor-Seat':key},
@@ -57,6 +63,10 @@ function makeRoomClient(events){
      const data=await r.json();
      if(!r.ok)throw onlineError(r.status,data.error||'无法连接房间。');
      if(!data.closed&&(!parseCode(data.code)||!Number.isInteger(data.revision)))throw onlineError(502,'房间服务响应异常。');
+     if(Number.isFinite(data.serverNow)){
+       const received=tick();
+       data.timeOffset=data.serverNow-(sent+received)/2;
+     }
      return data;
    }catch(e){
      if(e.status)throw e;
@@ -71,11 +81,14 @@ function makeRoomClient(events){
    // Slow idle rooms without delaying a submitted move. Visibility and
    // network recovery still trigger an immediate synchronization.
    const normal=document.hidden?12000:idle>300000?6500:waiting?(idle>60000?2500:950):3200;
-   timer=setTimeout(sync,delay??(failures?Math.min(12000,900*2**failures):normal));
+   const left=remaining();
+   const due=left==null?normal:Math.min(normal,Math.max(180,left+80));
+   timer=setTimeout(sync,delay??(failures?Math.min(12000,900*2**failures):due));
  }
  function receive(next){
    if(current&&next.revision<current.revision)return;
    const previous=current;
+   if(Number.isFinite(next.timeOffset))offset=next.timeOffset;
    failures=0;
    if(next.unchanged||previous?.revision===next.revision){
      if(current)current.peerOnline=next.peerOnline;
@@ -117,13 +130,13 @@ function makeRoomClient(events){
      if(myEpoch===epoch){polling=false;schedule()}
    }
  }
- async function enter(action,{code,name,deck}={}){
+ async function enter(action,{code,name,deck,turnSeconds}={}){
    if(current||busy)return;
    const saved=code&&getSeats().find(s=>s.code===code);
    if(action==='state'&&!saved)throw onlineError(403,'请使用之前入座的浏览器。');
    const myEpoch=++epoch;
    busy=true;
-   const draft=action==='create'?JSON.stringify([name,deck]):null;
+   const draft=action==='create'?JSON.stringify([name,deck,turnSeconds]):null;
    // Reuse the key when a creation response was lost. The server can then
    // return the already-created room instead of leaving an empty one behind.
    const key=saved?saved.secret:draft&&retryCreate?.draft===draft?retryCreate.key:token();
@@ -134,7 +147,7 @@ function makeRoomClient(events){
      // server reserves the seat but before the first response reaches us.
      secret=key;
      if(action==='join')remember({code,expires:Date.now()+86400000,pending:true});
-     const data=await request({action,code,name,deck},key);
+     const data=await request({action,code,name,deck,...(action==='create'?{turnSeconds}:{})},key);
      if(myEpoch!==epoch)return;
      busy=false;
      retryCreate=null;
@@ -173,6 +186,6 @@ function makeRoomClient(events){
  window.addEventListener('online',sync);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
  window.addEventListener('pageshow',sync);
- return {parseCode,format,inviteUrl,enter,send,sync,disconnect,fallback,getSeats,setLink,
+ return {parseCode,format,inviteUrl,enter,send,sync,remaining,serverTime,disconnect,fallback,getSeats,setLink,
    get current(){return current},get busy(){return busy},get offline(){return failures>0}};
 }

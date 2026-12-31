@@ -38,6 +38,8 @@ try{
   const save=await host.evaluate(()=>localStorage.getItem('windharbor.game.v3'));
   assert.ok(save);
   await click(host,'multiplayer');
+  assert.equal(await host.inputValue('#room-clock'),'60');
+  await host.selectOption('#room-clock','90');
   await click(host,'host-room');
   const link=await host.inputValue('#invite-url');
   assert.ok(link.startsWith(url+'#room='));
@@ -49,6 +51,17 @@ try{
   for(const [seat,p] of players.entries()){
     const view=await p.evaluate(()=>[net.current.seat,g.hand[0].length,g.hand[1].every(c=>c===null),!g.decks]);
     assert.deepEqual(view,[seat,8,true,true]);
+    assert.equal(await p.evaluate(()=>net.current.turnSeconds),90);
+    assert.equal(await p.locator('#turn-clock').count(),1);
+    await click(p,'stock');
+    assert.equal(await p.locator('dialog[open] #stock-time').count(),1);
+    const bins=await p.locator('[data-bin]').evaluateAll(list=>list.reduce((a,el)=>{
+      a[+el.dataset.bin]=+el.dataset.copies;return a;
+    },Array(53).fill(0)));
+    const hand=await p.evaluate(()=>g.hand[0]);
+    assert.deepEqual(bins,R.stockCounts(R.base().filter(id=>!hand.includes(id))));
+    assert.equal(await p.evaluate(()=>g.draw.flat().every(id=>id===null)),true);
+    await click(p,'dismiss');
   }
   await other.goto(link);
   await click(other,'join-room');
@@ -89,6 +102,7 @@ try{
   assert.ok(step<124);
   const scores=async()=>Promise.all(players.map(p=>p.waitForSelector('[data-do=rematch]')));
   await scores();
+  for(const p of players)assert.equal(await p.locator('#turn-clock').count(),0);
   const ends=await Promise.all(players.map(p=>p.evaluate(()=>({winner:g.result.winner,score:g.score,step:g.step}))));
   assert.notEqual(ends[0].winner,ends[1].winner);
   assert.deepEqual(ends[0].score,ends[1].score.slice().reverse());
@@ -98,6 +112,19 @@ try{
   await click(guest,'rematch');
   await Promise.all(players.map(p=>seated(p,2)));
   assert.equal(await host.evaluate(()=>g.starter),1-start);
+  // Takebacks belong to the pair and require the other seat's approval.
+  const author=players[1-start],approver=players[start];
+  const initial=await author.evaluate(()=>g.hand[0]);
+  await author.locator('[data-hand]:not(.transient)').first().click();
+  await author.locator('[data-move]').first().click();
+  await click(author,'ask-undo');
+  await click(author,'accept');
+  await approver.waitForSelector('#undo-offer:not([hidden])');
+  assert.equal(await author.evaluate(()=>g.step),1);
+  await click(approver,'undo-yes');
+  await Promise.all(players.map(p=>p.waitForFunction(()=>net.current.undo.usedBy!=null&&g.step===0)));
+  assert.deepEqual(await author.evaluate(()=>g.hand[0]),initial);
+  assert.equal(await approver.evaluate(()=>net.current.undo.usedBy),1);
   await click(guest,'room-info');
   await click(guest,'resign');
   await click(guest,'accept');

@@ -1,3 +1,4 @@
+import makeBot from '../ai.js';
 // Both Node and the hosted Worker use this handler. All state transitions
 // run on the server and every response is projected for exactly one seat.
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -65,13 +66,14 @@ function player(R,data,seat){
 }
 function responseFor(R,row,r,seat,now){
   const lastSeen=seat?row.seen_host:row.seen_guest;
-  const meta={code:row.code,revision:row.revision,expires:row.expires,
+  const meta={code:row.code,revision:row.revision,expires:row.expires,serverNow:now,
     peerOnline:!!lastSeen&&now-lastSeen<35000};
   if(!r)return json({...meta,unchanged:true});
   const order=[seat,1-seat];
-  return json({...meta,seat,number:r.number,
+  return json({...meta,seat,number:r.number,turnSeconds:r.turnSeconds||0,deadline:r.deadline||null,
     names:order.map(p=>r.players[p]?.name||''),wins:order.map(p=>r.wins[p]),
-    requests:order.map(p=>r.requests[p]),deckSize:r.players[seat].deck.length,
+    extensions:r.turnSeconds&&r.game?order.map(p=>r.extensions?.[p]??2):null,
+    undo:undoView(R,r,seat),requests:order.map(p=>r.requests[p]),deckSize:r.players[seat].deck.length,
     game:r.game?R.project(r.game,seat):null});
 }
 function begin(R,r,rng){
@@ -79,6 +81,40 @@ function begin(R,r,rng){
   r.number++;
   r.game=R.create(r.players[0].deck,1,rng,r.players[1].deck,starter);
   r.requests=[false,false];
+  r.extensions=r.turnSeconds?[2,2]:null;
+  r.undo={};
+}
+// The two seats share one accepted takeback per deal. The last action
+// belongs to its author even when the server stepped in at the deadline.
+function undoView(R,r,seat){
+  const u=r.undo||{},g=r.game,active=g&&!R.done(g);
+  const pending=u.pending==null?null:u.pending^seat;
+  const usedBy=u.usedBy==null?null:u.usedBy^seat;
+  const declined=!!(active&&u.declinedAt===g.step);
+  const canAsk=!!(active&&g.last?.p===seat&&pending===null&&usedBy===null&&!declined);
+  return {pending,usedBy,declined,canAsk};
+}
+function answerUndo(R,r,seat,accept,rng){
+  const g=r.game,author=r.undo?.pending;
+  requireRoom(typeof accept==='boolean',400,'请明确选择同意或拒绝。');
+  requireRoom(author===1-seat&&g.last?.p===author&&r.undo.usedBy==null,409,'没有可由你决定的悔牌申请。');
+  if(!accept){r.undo={declinedAt:g.step};return}
+  // An opponent cannot provide their own snapshot. Replay the original
+  // deal and all but the last action, preserving prior timeout markers.
+  let prior=R.fromOrders(g.decks,g.level,g.starter);
+  for(const old of g.history.slice(0,-1)){
+    prior=R.play(prior,old);
+    if(old.automatic)prior.last.automatic=true;
+  }
+  // A drawn card was already seen. Return it to the entire unseen stock
+  // and shuffle only that player's remainder so its position stays hidden.
+  if(prior.draw[author].length>g.draw[author].length){
+    const left=R.shuffle(prior.draw[author],rng);
+    prior.draw[author]=left;
+    prior.decks[author]=prior.decks[author].slice(0,-left.length).concat(left);
+  }
+  r.game=prior;
+  r.undo={usedBy:author};
 }
 function transition(R,r,seat,data,rng){
   const game=r.game;
@@ -91,6 +127,12 @@ function transition(R,r,seat,data,rng){
     return;
   }
   requireRoom(!R.done(game),409,'本局已结束。');
+  if(data.action==='undo-request'){
+    requireRoom(undoView(R,r,seat).canAsk,409,'只能申请撤回自己刚走的一步，每局双方共用一次。');
+    r.undo={pending:seat};return;
+  }
+  if(data.action==='undo-answer')return answerUndo(R,r,seat,data.accept,rng);
+  if(r.undo?.usedBy==null)r.undo={};
   if(data.action==='resign'){
     game.result={winner:1-seat,reason:'resign'};
   }else{
@@ -104,11 +146,37 @@ function transition(R,r,seat,data,rng){
   }
   if(r.game.result)r.wins[r.game.result.winner]++;
 }
+// Deduct elapsed periods from this player only. Measure extensions from
+// the previous deadline so that refreshes, lag and inactive tabs cannot
+// renew the same allowance. A single sync never plays both sides.
+function extendTurn(R,r,now){
+  const p=R.actor(r.game);
+  r.extensions??=[2,2];
+  while(r.extensions[p]&&r.deadline<=now){
+    r.extensions[p]--;
+    r.deadline+=r.turnSeconds*1000;
+  }
+  return r.deadline>now;
+}
+// Advance at most one expired turn, even if both browsers were asleep.
+// The same revision check as a human move prevents a double play. Never
+// turn a timeout into a forfeit. Only ordinary game rules can settle it.
+function playExpiredTurn(R,r){
+  if(r.undo?.usedBy==null)r.undo={};
+  const view=R.view(r.game);
+  const move=makeBot(R).choose({...view,level:1},()=>0.5);
+  const next=R.play(r.game,move);
+  const last={...next.last,automatic:true};
+  next.last=last;
+  next.history[next.history.length-1]=last;
+  r.game=next;
+  if(next.result)r.wins[next.result.winner]++;
+}
 export async function handleRoom(req,R,store,clientAddress='local',now=Date.now()){
   try{
     const {data,hash}=await readInput(req);
     const {action,code}=data;
-    requireRoom(['create','join','state','play','resign','rematch','close'].includes(action),400,'未知操作。');
+    requireRoom(['create','join','state','play','resign','rematch','close','undo-request','undo-answer'].includes(action),400,'未知操作。');
     if(action==='create'||action==='join'){
       // Short-lived per-minute digests only. Never store an IP address.
       const minute=Math.floor(now/60000);
@@ -117,10 +185,12 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
     }
     if(action==='create'){
       const host=player(R,data,0);
+      const turnSeconds=data.turnSeconds===undefined?60:data.turnSeconds;
+      requireRoom([0,30,60,90].includes(turnSeconds),400,'每步用时请选择 30、60、90 秒或不限时。');
       await store.clean(now);
       const prior=await store.byHost(hash);
       if(prior)return responseFor(R,prior,JSON.parse(prior.payload),0,now);
-      const fresh={players:[host,null],number:0,wins:[0,0],game:null,requests:[false,false]};
+      const fresh={turnSeconds,deadline:null,players:[host,null],number:0,wins:[0,0],game:null,requests:[false,false]};
       for(let i=0;i<3;i++){
         const row={code:invite(),revision:1,host:hash,guest:null,seen_host:now,seen_guest:0,expires:now+TTL,payload:JSON.stringify(fresh)};
         if(await store.insert(row))return responseFor(R,row,fresh,0,now);
@@ -131,7 +201,7 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
     }
     requireRoom(typeof code==='string'&&/^[A-HJ-NP-Z2-9]{10}$/.test(code),400,'房间码由 10 位数字和字母组成。');
     const known=action==='state'&&Number.isSafeInteger(data.revision)?data.revision:-1;
-    const row=await store.get(code,known);
+    const row=await store.get(code,known,now);
     if(!row||row.expires<=now){
       if(row)await store.remove(row);
       throw new RoomError(404,'房间不存在或已过期。请核对房间码。');
@@ -139,19 +209,32 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
     let seat=hash===row.host?0:hash===row.guest?1:-1;
     const r=row.payload?JSON.parse(row.payload):null;
     const expected=row.revision;
+    const expired=!!(seat>=0&&r?.turnSeconds&&r.deadline&&r.deadline<=now&&r.game&&!R.done(r.game));
+    const extended=expired&&extendTurn(R,r,now);
+    const automatic=expired&&!extended;
     if(action==='join'&&seat<0){
       requireRoom(!row.guest,409,'两位玩家都已入座。请使用原浏览器重进或创建新房间。');
       seat=1;
       row.guest=hash;
       r.players[1]=player(R,data,1);
       begin(R,r,dice());
+    }else if(automatic){
+      // A late play cannot be applied to the new turn. Return the actual
+      // state to its sender just as we would for a state poll.
+      playExpiredTurn(R,r);
+    }else if(extended&&(action==='state'||action==='join')){
+      // Persist the extended clock without touching the board.
     }else{
       requireRoom(seat>=0,403,'当前浏览器没有这个房间的席位。');
       if(action==='state'||action==='join'){
         if(now-(seat?row.seen_guest:row.seen_host)>10000)await store.ping(row,seat,now);
         return responseFor(R,row,r,seat,now);
       }
-      requireRoom(data.revision===expected,409,'牌局已更新，正在同步。');
+      // Clock ticks and takeback offers can race a human play. Accept a
+      // delayed play only if the board is still on that very same turn.
+      const sameTurn=action==='play'&&Number.isSafeInteger(data.revision)&&
+        data.revision>=(r.turnRevision??expected)&&data.revision<expected;
+      requireRoom(data.revision===expected||sameTurn,409,'牌局已更新，正在同步。');
       if(action==='close'){
         requireRoom(!seat&&(!r.game||R.done(r.game)),409,'仅房主可以关闭未开始或已结束的房间。');
         requireRoom(await store.remove(row),409,'牌局已更新，正在同步。');
@@ -159,11 +242,25 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
       }
       transition(R,r,seat,data,dice());
     }
+    // Asking or declining does not give either player extra time.
+    const keepClock=!automatic&&(action==='undo-request'||(action==='undo-answer'&&!data.accept)||
+      extended&&(action==='state'||action==='join'));
+    if(!keepClock){
+      r.deadline=r.turnSeconds&&r.game&&!R.done(r.game)?now+r.turnSeconds*1000:null;
+      r.turnRevision=expected+1;
+    }
     row.revision++;
     row.expires=now+TTL;
     if(seat)row.seen_guest=now;else row.seen_host=now;
     row.payload=JSON.stringify(r);
-    requireRoom(await store.update(row,expected,now),409,'牌局已更新，正在同步。');
+    if(!await store.update(row,expected,now)){
+      if(automatic||extended&&(action==='state'||action==='join')){
+        const fresh=await store.get(code);
+        if(fresh&&fresh.expires>now&&hash===(seat?fresh.guest:fresh.host))
+          return responseFor(R,fresh,JSON.parse(fresh.payload),seat,now);
+      }
+      throw new RoomError(409,'牌局已更新，正在同步。');
+    }
     return responseFor(R,row,r,seat,now);
   }catch(err){
     if(err instanceof RoomError)return json({error:err.message},err.status);
