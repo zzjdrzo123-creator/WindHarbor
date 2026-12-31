@@ -1,5 +1,5 @@
 'use strict';
-/* Wind Harbor · single source of truth for the player, simulations and the AI worker. */
+/* Wind Harbor · One rules engine for the table, the bot and the room server. */
 function makeRules(){
  const suits=['♠','♥','♣','♦'], suitNames=['黑桃','红心','梅花','方块'];
  const titles=['','A','2','3','4','5','6','7','8','9','10','J','Q','K','★'];
@@ -8,16 +8,16 @@ function makeRules(){
  const pool=Array.from({length:108},(_,id)=>Object.freeze({
    id, r:id%54>=52?14:1+Math.floor(id%54/4), s:id%54%4, pack:Math.floor(id/54)
  }));
- const types=['','','','','','','','','','','','拆卸','转舵','加载','潮汐'];
- const title=c=>c.r===14?'★ 潮汐':suits[c.s]+titles[c.r];
+ const types=['','','','','','','','','','','','移除','转向','翻倍','清牌'];
+ const title=c=>c.r===14?'★ 小丑':suits[c.s]+titles[c.r];
  const name=c=>c.r===14?'小丑牌':suitNames[c.s]+titles[c.r];
- const number=id=>id%54<40;
+ const number=id=>Number.isInteger(id)&&id>=0&&id<pool.length&&id%54<40;
  const countNumbers=ids=>ids.reduce((n,id)=>n+Number(number(id)),0);
  const count=xs=>xs.map(r=>r.length);
  const who=t=>t?'对手':'你';
  const base=()=>[0,0,0,2,3,4,4,3,3,4,3,1,2,1].flatMap((n,i)=>pool.filter(c=>c.r===i+1).slice(0,n).map(c=>c.id));
  function checkDeck(ids){
-   if(!Array.isArray(ids)||ids.some(id=>!Number.isInteger(id)||id<0||id>=108))return '牌组中有无效的卡牌';
+   if(!Array.isArray(ids)||ids.length>pool.length||Array.from(ids).some(id=>!Number.isInteger(id)||id<0||id>=108))return '牌组中有无效的卡牌';
    if(ids.length!==new Set(ids).size)return '同一副牌中的一张牌只能选一次';
    if(ids.length<30)return '还需选 '+(30-ids.length)+' 张牌';
    if(countNumbers(ids)<3)return '每路都要一张首牌，请至少选 3 张 A–10';
@@ -28,65 +28,88 @@ function makeRules(){
    for(let i=a.length-1;i>0;i--){let j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]]}
    return a;
  }
- const value=c=>c.r+(c.k?5:0);
- const sum=a=>{let n=0;for(let j=0;j<a.length;j++)n+=value(a[j]);return n};
- const weight=(v,i)=>v<=caps[i]&&v>=caps[i]-5?v:0;
+ // Deal uniformly from the legal opening hands. Sampling the number of
+ // numerals first avoids unbounded redeals, even with only three in a deck.
+ function openingOrder(ids,rng=Math.random){
+   const error=checkDeck(ids);
+   if(error)throw Error(error);
+   const nums=shuffle(ids.filter(number),rng);
+   const faces=shuffle(ids.filter(id=>!number(id)),rng);
+   function choose(n,k){
+     if(k<0||k>n)return 0;
+     let x=1;
+     for(let i=1;i<=k;i++)x=x*(n-i+1)/i;
+     return x;
+   }
+   const weights=[3,4,5,6,7,8].map(k=>choose(nums.length,k)*choose(faces.length,8-k));
+   let pick=rng()*weights.reduce((x,y)=>x+y,0),k=3;
+   while(k<8&&pick>=weights[k-3]){pick-=weights[k-3];k++}
+   const hand=shuffle([...nums.splice(0,k),...faces.splice(0,8-k)],rng);
+   return hand.concat(shuffle(nums.concat(faces),rng));
+ }
+ const value=c=>c.r*2**(c.k||0);
+ function sum(a){
+   let n=0;
+   for(const c of a)n+=value(c);
+   return n;
+ }
+ const weight=(v,i=0)=>v<=caps[i]&&v>=21?v:0;
  function leader(board,i){
    const a=weight(sum(board[0][i]),i), b=weight(sum(board[1][i]),i);
    return a===b?-1:a>b?0:1;
  }
+ function standings(board){
+   const leaders=ports.map((_,i)=>leader(board,i));
+   const score=[0,1].map(p=>leaders.filter(w=>w===p).length);
+   return {leaders,score,winner:leaders.includes(-1)?null:score[0]>1?0:1};
+ }
  function valid(a,c){
-   if(c.r>10)return false;
+   if(!c||c.r>10)return false;
    const v=a.at(-1);
    return !v||v.r!==c.r&&(!v.d||v.s===c.s||Math.sign(c.r-v.r)===v.d);
  }
  const opening=g=>g.step<6;
- const done=g=>g.step===20;
- const over=g=>done(g)&&g.round===3;
- const actor=g=>(g.round-1+g.step)%2;
+ const done=g=>g.result!=null;
+ const actor=g=>(g.starter+g.step)%2;
  const status=g=>done(g)?'end':opening(g)?'open':'play';
- function create(deck=base(),level=1,rng=Math.random){
-   const error=checkDeck(deck);if(error)throw Error(error);
-   return next({version:2,round:0,level,decks:[deck.slice(),base()],score:[0,0],history:[],rounds:[]},rng);
- }
- function next(g,rng=Math.random){
-   if(g.round!==0&&(!done(g)||over(g)))throw Error('还不能进入下一轮');
-   let draw=g.decks.map(d=>shuffle(d,rng));
-   return {...g,round:g.round+1,step:0,board:[[[],[],[]],[[],[],[]]],
-     draw,hand:draw.map(d=>d.splice(0,8)),seen:[[],[]],last:null};
- }
- function canSwap(g,p,id){
-   if(!opening(g)||!g.draw[p].length)return false;
-   if(!number(id))return true;
-   let need=g.board[p].filter(row=>!row.length).length;
-   return countNumbers(g.hand[p])+countNumbers(g.draw[p])>need;
- }
  const key=m=>[m.kind,m.id,m.t,m.i,m.k].join('/');
- function legalOpen(board,hand,p,exchange){
-   let ms=[];
-   for(const id of hand){
-     if(number(id))for(let i=0;i<3;i++)if(!board[p][i].length)
-       ms.push({kind:'open',id,t:p,i,k:-1});
-     if(exchange(id))ms.push({kind:'swap',id,t:p,i:-1,k:-1});
+ function fromOrders(decks,level=1,starter=0){
+   if(!Array.isArray(decks)||decks.length!==2||![0,1].includes(starter)||![0,1,2].includes(level))
+     throw Error('开局参数错误');
+   for(const d of decks){
+     const error=checkDeck(d);
+     if(error)throw Error(error);
+     if(countNumbers(d.slice(0,8))<3)throw Error('起手不足三张数字牌');
+   }
+   return {
+     version:3,level,starter,step:0,board:[[[],[],[]],[[],[],[]]],
+     decks:decks.map(d=>d.slice()),hand:decks.map(d=>d.slice(0,8)),draw:decks.map(d=>d.slice(8)),
+     deckSizes:count(decks),score:[0,0],history:[],last:null,result:null
+   };
+ }
+ function create(deck=base(),level=1,rng=Math.random,other=base(),starter=0){
+   return fromOrders([openingOrder(deck,rng),openingOrder(other,rng)],level,starter);
+ }
+ function legalOpen(board,hand,p){
+   const ms=[];
+   for(const id of hand)if(number(id)){
+     for(let i=0;i<3;i++)if(!board[p][i].length)ms.push({kind:'open',id,t:p,i,k:-1});
    }
    return ms;
  }
- function legal(board,hand,p){
-   let ms=[];
-   if(!hand.length)return [{kind:'pass',id:-1,t:p,i:-1,k:-1}];
+ function legal(board,hand,p,canDraw=true){
+   const ms=[];
+   if(!hand.length)return ms;
    for(const id of hand){
-     const c=pool[id];
-     for(let t=0;t<2;t++)for(let i=0;i<3;i++){
-       let a=board[t][i];
-       if(c.r<=10){
-         if(t===p&&valid(a,c))ms.push({kind:'play',id,t,i,k:-1});
-       }else if(c.r===14||c.r===12){
-         if(a.length&&(c.r===12||t===p))ms.push({kind:'play',id,t,i,k:a.length-1});
-       }else{
-         for(let k=0;k<a.length;k++)if(c.r===11||!a[k].k)ms.push({kind:'play',id,t,i,k});
+     if(number(id)){
+       for(let i=0;i<3;i++)if(valid(board[p][i],pool[id]))ms.push({kind:'play',id,t:p,i,k:-1});
+     }else{
+       for(let t=0;t<2;t++)for(let i=0;i<3;i++){
+         const lane=board[t][i];
+         for(let k=0;k<lane.length;k++)if(lane[k].faces.length<3)ms.push({kind:'play',id,t,i,k});
        }
      }
-     ms.push({kind:'discard',id,t:p,i:-1,k:-1});
+     if(canDraw)ms.push({kind:'discard',id,t:p,i:-1,k:-1});
    }
    for(let i=0;i<3;i++)if(board[p][i].length)ms.push({kind:'clear',id:-1,t:p,i,k:-1});
    return ms;
@@ -94,106 +117,128 @@ function makeRules(){
  function moves(g){
    if(done(g))return [];
    const p=actor(g);
-   return opening(g)?legalOpen(g.board,g.hand[p],p,id=>canSwap(g,p,id)):legal(g.board,g.hand[p],p);
+   return opening(g)?legalOpen(g.board,g.hand[p],p):legal(g.board,g.hand[p],p,g.draw[p].length>0);
  }
- // Only the changed lane(s) are copied. Simulations never mutate a live table.
+ // r and id never change. s is the current suit, d is the direction if
+ // this card is exposed. The printed suit always remains on pool[id].
+ function placed(id,prev,faces=[],oldDirection=0){
+   const c=pool[id];
+   let s=c.s,k=0,q=0;
+   for(const f of faces){
+     const addon=pool[f];
+     if(addon.r===13)k++;
+     if(addon.r===12){q++;s=addon.s}
+   }
+   const baseDirection=prev?Math.sign(c.r-prev.r):0;
+   const d=baseDirection?(q%2?-baseDirection:baseDirection):prev?oldDirection:0;
+   return {...c,s,d,k,q,faces};
+ }
+ function rebuild(a){
+   return a.map((v,j)=>placed(v.id,a[j-1],v.faces,v.d));
+ }
  function apply(board,m){
    const {kind,id,i,k,t}=m;
    if(i<0)return board;
-   const z=board.slice(),side=z[t]=board[t].slice(),a=side[i]=side[i].slice();
-   const c=pool[id],old=a[k];
-   if(kind==='clear')a.length=0;
-   else if(c.r<=10)a.push({...c,d:a.length?Math.sign(c.r-a.at(-1).r):0,k:false,q:false});
-   else if(c.r===11)a.splice(k,1);
-   else if(c.r===12)a[k]={...old,d:old.d?-old.d:0,s:c.s,q:true};
-   else if(c.r===13)a[k]={...old,k:true};
+   const z=board.slice();
+   function replace(side,index,lane){
+     if(z[side]===board[side])z[side]=board[side].slice();
+     z[side][index]=lane;
+   }
+   const a=board[t][i],c=pool[id];
+   if(kind==='clear')replace(t,i,[]);
+   else if(number(id))replace(t,i,a.concat(placed(id,a.at(-1))));
+   else if(c.r===11)replace(t,i,rebuild(a.filter((_,j)=>j!==k)));
    else{
-     a.pop();
-     const next=(i+1)%3,b=side[next];
-     side[next]=[...b,{...old,d:b.length?Math.sign(old.r-b.at(-1).r):0}];
-   }
-   return z;
- }
- function describe(board,m,p){
-   let {kind,id,i,k,t}=m;
-   const c=pool[id],n=who(p);
-   if(kind==='swap')return n+'换掉了 '+title(c);
-   if(kind==='pass')return n+'没有手牌，本次让过';
-   if(kind==='discard')return n+'弃掉了 '+title(c);
-   if(kind==='clear')return n+'清空了'+ports[i];
-   if(kind==='open')return n+'在'+ports[i]+'放下首牌 '+title(c);
-   if(c.r<=10)return n+'在'+ports[i]+'打出 '+title(c);
-   let v=pool[board[t][i][k].id],where=(t===p?'己方':'对方')+ports[i];
-   if(c.r===14)return n+'将 '+title(v)+' 从'+ports[i]+'移至'+ports[(i+1)%3];
-   if(c.r===12)return n+'用 '+title(c)+' 为'+where+'转舵';
-   if(c.r===13)return n+'用 K 给'+where+'的 '+title(v)+' 加了 5 点';
-   return n+'用 J 移除了'+where+'的 '+title(v);
- }
- function play(g,m){
-   if(!m||!moves(g).some(x=>key(x)===key(m)))throw Error('当前局面不能这样出牌');
-   let p=actor(g),draw=g.draw.slice(),hand=g.hand.slice(),seen=g.seen.slice();
-   if(m.id>=0){
-     hand[p]=hand[p].filter(id=>id!==m.id);
-     seen[p]=seen[p].concat(m.id);
-     if(m.kind!=='open'&&draw[p].length){
-       draw[p]=draw[p].slice();hand[p].push(draw[p].pop());
-     }
-   }
-   const last={p,...m,round:g.round,step:g.step,text:describe(g.board,m,p)};
-   let z={...g,draw,hand,seen,board:apply(g.board,m),last,history:g.history.concat(last),
-     step:g.step+(m.kind==='swap'?0:1)};
-   if(done(z)){
-     let leaders=ports.map((_,i)=>leader(z.board,i));
-     let points=[0,1].map(p=>leaders.filter(w=>w===p).length);
-     z.score=g.score.map((s,p)=>s+points[p]);
-     z.rounds=g.rounds.concat({points,leaders,totals:z.board.map(row=>row.map(sum))});
-   }
-   return z;
- }
- // Validate a saved game by replaying the public trace and checking card ownership.
- function sane(g){
-   try{
-     if(!g||g.version!==2||![0,1,2].includes(g.level)||!Number.isInteger(g.round)||g.round<1||g.round>3)return false;
-     if(g.decks.length!==2||g.decks.some(checkDeck)||!Number.isInteger(g.step)||g.step<0||g.step>20)return false;
-     let board,step=0,current=0,sc=[0,0],rs=[],seen;
-     const start=()=>{board=[[[],[],[]],[[],[],[]]];step=0;current++;seen=[[],[]]};
-     start();
-     for(const act of g.history){
-       if(step===20)start();
-       let p=(current-1+step)%2;
-       if(current!==act.round||act.p!==p||act.step!==step||!Number.isInteger(act.id))return false;
-       if(act.id>=0&&(!g.decks[p].includes(act.id)||seen[p].includes(act.id)))return false;
-       if(act.id>=0)seen[p].push(act.id);
-       if(act.text!==describe(board,act,p))return false;
-       board=apply(board,act);if(act.kind!=='swap')step++;
-       if(step===20){
-         const leaders=ports.map((_,i)=>leader(board,i));
-         let points=sc.map((s,t)=>leaders.filter(w=>w===t).length);
-         rs.push({leaders,points,totals:board.map(row=>row.map(sum))});sc=sc.map((s,t)=>s+points[t]);
+     const target=a[k],updated=a.slice();
+     const fallback=c.r===12&&target.d?-target.d:target.d;
+     updated[k]=placed(target.id,a[k-1],target.faces.concat(id),fallback);
+     replace(t,i,updated);
+     // Two players may own the very same card ID. Preserve one location,
+     // never all cards with that ID. Resolve the whole sweep before scoring.
+     if(c.r===14){
+       const ref=pool[target.id];
+       for(let side=0;side<2;side++)for(let index=0;index<3;index++){
+         const lane=z[side][index];
+         const keep=lane.filter((v,j)=>(side===t&&index===i&&j===k)||
+           (ref.r===1?pool[v.id].s!==ref.s:v.r!==ref.r));
+         if(keep.length!==lane.length)replace(side,index,rebuild(keep));
        }
      }
-     if(current<g.round&&step===20)start();
-     if(g.round!==current||g.step!==step||rs.length!==g.rounds.length)return false;
-     const eq=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
-     if(!eq(seen,g.seen)||!eq(board,g.board)||!eq(sc,g.score))return false;
-     if(!rs.every((r,i)=>Object.entries(r).every(([k,v])=>eq(v,g.rounds[i][k]))))return false;
-     for(let p=0;p<2;p++){
-       const all=g.hand[p].concat(g.draw[p],g.seen[p]);
-       if(all.length!==g.decks[p].length||new Set(all).size!==all.length||!all.every(id=>g.decks[p].includes(id)))return false;
-     }
-     return done(g)||moves(g).length>0;
-   }catch{return false}
+   }
+   return z;
  }
- // Only visible information leaves the engine, even in expert mode.
+ function describe(before,m,p,after){
+   const {kind,id,i,k,t}=m,c=pool[id];
+   if(kind==='discard')return '弃了一张手牌';
+   if(kind==='clear')return '撤掉了'+ports[i];
+   if(kind==='open')return '在'+ports[i]+'放下首牌 '+title(c);
+   if(number(id))return '在'+ports[i]+'打出 '+title(c);
+   const v=before[t][i][k],where=(t===p?'己方':'对方')+ports[i]+'的 '+title(pool[v.id]);
+   if(c.r===11)return '用 J 移除了'+where+(v.faces.length?' 和附牌':'');
+   if(c.r===12)return '把 '+title(c)+' 挂在'+where+(k===before[t][i].length-1?'，改变接牌条件':'');
+   if(c.r===13)return '用 K 让'+where+' 翻倍至 '+value(v)*2+' 点';
+   const size=b=>b.reduce((n,row)=>n+row.reduce((x,a)=>x+a.length,0),0);
+   return '给'+where+' 挂小丑，移除 '+(size(before)-size(after))+' 张'+(v.r===1?'同花色':'同点')+'牌';
+ }
+ function play(g,input){
+   const m=input&&moves(g).find(x=>x.kind===input.kind&&x.id===input.id&&x.t===input.t&&x.i===input.i&&x.k===input.k);
+   if(!m)throw Error('当前局面不能这样出牌');
+   const p=actor(g),draw=g.draw.slice(),hand=g.hand.slice();
+   if(m.id>=0){
+     hand[p]=hand[p].filter(id=>id!==m.id);
+     if(m.kind!=='open'&&draw[p].length){
+       hand[p].push(draw[p][0]);draw[p]=draw[p].slice(1);
+     }
+   }
+   const board=apply(g.board,m);
+   const last={...m,p,step:g.step,detail:describe(g.board,m,p,board)};
+   const {winner,score}=standings(board);
+   const z={...g,board,hand,draw,score,step:g.step+1,last,history:g.history.concat(last)};
+   if(winner!==null)z.result={winner,reason:'sold'};
+   else if(!hand[1-p].length||(!draw[1-p].length&&!moves(z).length))
+     z.result={winner:p,reason:hand[1-p].length?'stuck':'empty'};
+   return z;
+ }
+ // Only the original deal and legal moves are needed to restore a game.
+ // Replaying them prevents forged scores, damaged hands and stale rule versions.
+ function save(g){
+   return {version:3,level:g.level,starter:g.starter,decks:g.decks,
+     history:g.history.map(({kind,id,t,i,k})=>({kind,id,t,i,k}))};
+ }
+ function restore(data){
+   if(!data||data.version!==3||!Array.isArray(data.history)||data.history.length>pool.length*4)return null;
+   try{
+     let g=fromOrders(data.decks,data.level,data.starter);
+     for(const m of data.history)g=play(g,m);
+     return g;
+   }catch{return null}
+ }
+ function sane(g){
+   try{return !!g&&JSON.stringify(restore(save(g)))===JSON.stringify(g)}catch{return false}
+ }
+ // No opponent deck list, hidden discards or future draw order in the AI input.
  function view(g){
-   let p=actor(g);
-   return {p,level:g.level,board:g.board,round:g.round,score:g.score,
-     step:g.step,hand:g.hand[p],unknown:g.decks.map((d,t)=>d.filter(id=>!g.seen[t].includes(id)&&(t!==p||!g.hand[t].includes(id))).sort((a,b)=>a-b)),
-     otherSize:g.hand[1-p].length,choices:moves(g)};
+   const p=actor(g),seen=new Set(g.history.filter(a=>a.p!==p&&a.i>=0).map(a=>a.id));
+   return {p,level:g.level,board:g.board,step:g.step,hand:g.hand[p].slice(),
+     reserve:g.draw[p].slice().sort((a,b)=>a-b),otherSize:g.hand[1-p].length,
+     otherDraw:g.draw[1-p].length,unseen:pool.filter(c=>!seen.has(c.id)).map(c=>c.id),choices:moves(g)};
+ }
+ // Public table projected into the recipient's coordinate system: self = 0.
+ // Blank placeholders carry counts only. Never spread a private game here.
+ function project(g,seat){
+   const sides=[seat,1-seat];
+   const history=g.history.map(a=>({
+     kind:a.kind,p:a.p^seat,t:a.t^seat,i:a.i,k:a.k,step:a.step,detail:a.detail,
+     id:a.kind==='discard'&&a.p!==seat?null:a.id
+   }));
+   const blanks=n=>Array(n).fill(null);
+   return {version:3,starter:g.starter^seat,step:g.step,board:sides.map(t=>g.board[t]),
+     hand:[g.hand[seat].slice(),blanks(g.hand[1-seat].length)],draw:sides.map(t=>blanks(g.draw[t].length)),
+     deckSizes:sides.map(t=>g.deckSizes[t]),score:sides.map(t=>g.score[t]),history,last:history.at(-1)||null,
+     result:g.result?{winner:g.result.winner^seat,reason:g.result.reason}:null};
  }
  return {suits,suitNames,titles,types,ports,caps,dirs,pool,title,name,number,countNumbers,count,who,base,checkDeck,
-   shuffle,value,sum,weight,leader,valid,opening,done,over,actor,status,create,next,canSwap,key,legal,legalOpen,moves,apply,describe,play,sane,view};
+   shuffle,openingOrder,value,sum,weight,leader,standings,valid,opening,done,over:done,actor,status,create,fromOrders,
+   key,legal,legalOpen,moves,apply,describe,play,save,restore,sane,view,project};
 }
 if(typeof module!=='undefined'&&module.exports)module.exports=makeRules;
-
-

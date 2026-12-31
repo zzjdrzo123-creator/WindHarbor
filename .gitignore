@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.openai/
+.wrangler/
+.data/
+*.sqlite*
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db

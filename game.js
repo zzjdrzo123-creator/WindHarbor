@@ -35,15 +35,14 @@ function loadProfile(){
  return {active,slots,level:[0,1,2].includes(level)?level:1,
    sound:p.sound!==false,fast:!!p.fast,motion:p.motion??!matchMedia('(prefers-reduced-motion: reduce)').matches};
 }
-let pref=loadProfile(),g=read('windharbor.game.v2');
-if(!R.sane(g))g=null;
+let pref=loadProfile(),g=R.restore(read('windharbor.game.v3'));
 let page='home',pick=null,choices=[],resumePanel=null,toastTimer,session=0,job=0,draft=null,ear=null;
 function setMotion(){
  document.body.classList.toggle('still',!pref.motion);
  document.documentElement.style.setProperty('--speed',pref.motion?'.18s':'0ms');
 }
 function savePref(){store('windharbor.prefs.v2',pref);setMotion()}
-function saveMatch(){store('windharbor.game.v2',g)}
+function saveMatch(){store('windharbor.game.v3',g?R.save(g):null)}
 function toast(s){
  clearTimeout(toastTimer);$('notice').textContent=s;$('notice').classList.add('visible');
  toastTimer=setTimeout(()=>$('notice').classList.remove('visible'),2900);
@@ -127,12 +126,12 @@ function menu(){
  '<div class="home-tools cluster">'+soundBtn()+icoBtn('full','切换全屏','full')+icoBtn('settings','设置','gear')+'</div>'+
  '<section class="home-stack stack"><div class="wordmark"><span class="crest-deco"></span>'+use('compass','crest')+'<h1 class="engraved">风港</h1><div class="english">WIND HARBOR</div>'+divider+'</div>'+
  '<div class="level-title">单人对局难度</div><div class="levels" aria-label="难度">'+tabs+'</div>'+
- '<button data-do="'+(resume?'resume':'new')+'" class="btn primary launch">'+(resume?'继续对局':'开始对局')+icon('arrow')+'</button>'+
+ '<button data-do="'+(resume?'resume':'new')+'" class="btn primary launch">'+(resume?'继续对局':'开始对局')+'</button>'+
  '<div class="small-actions">'+btn('library','我的牌组','decks')+btn('rules','规则手册','book')+'</div>'+
- '<div class="flex home-info">'+(resume?'<span>'+levels[g.level]+' · 第 '+g.round+' 轮</span><i class="dotsep"></i><button class="bare" data-do="new">开始新局</button>':
+ '<div class="flex home-info">'+(resume?'<span>'+levels[g.level]+' · 已走 '+g.step+' 步</span><i class="dotsep"></i><button class="bare" data-do="new">开始新局</button>':
  '<button class="bare" data-do="library">'+text(d.label)+'　'+d.cards.length+' 张</button>')+'</div></section>'+
  '<button data-do="library" aria-label="查看牌组" class="card-fan">'+emptyCard()+frontCard(41)+frontCard(48)+frontCard(3)+'</button>'+
- '<div class="app-tag">W H　 /　 0 2</div></main>';
+ '<div class="app-tag">W H　 /　 0 3</div></main>';
 }
 function difficulty(n){
  pref.level=n;savePref();
@@ -147,7 +146,7 @@ function start(){
  }else newGame();
 }
 function newGame(){
- g=R.create(pref.slots[pref.active].cards,pref.level);saveMatch();enterGame(true);
+ g=R.create(pref.slots[pref.active].cards,pref.level,Math.random,R.base(),g?.result?(1-g.starter):0);saveMatch();enterGame(true);
 }
 function enterGame(fresh=false){
  navigate('game');table(fresh);
@@ -156,28 +155,32 @@ function enterGame(fresh=false){
 
 function rules(){
  const effects=[
-  [0,'A 与数字牌','A 是 1 点，2 至 10 按牌面计分。只可放到自己队尾。'],
-  [41,'J　拆卸','点选任意一张数字牌，将它和上面的加成一起移除。'],
-  [44,'Q　转舵','点选任一队的末牌，反转方向并改用 Q 的花色。双向仍为双向。'],
-  [51,'K　加载','给己方或对手的一张数字牌加 5 点，每张只能加一次。加成不改变接牌时使用的牌面点数。'],
-  [52,'★　潮汐','把己方末牌连同加成移至右边一队，第三队移到第一队。忽略通常的接牌限制。移到空队或同点时，方向变为双向。']
+  [0,'数字牌　A～10','A 算 1 点。数字牌只接自己的队尾，比较大小时看原点数。'],
+  [41,'J　移除','拿掉一张数字牌及它的所有附牌。别的数字牌会留下。'],
+  [44,'Q　转向','队尾的 Q 反转升降，改用 Q 的花色。再挂一张就转回来。中间的 Q 要到那张牌成为队尾才生效。'],
+  [51,'K　翻倍','让目标牌的计分翻倍。给 4 挂两张 K 可得 16，也可以让对手超过 26 点。'],
+  [52,'小丑　清牌','压在 2～10 上，清掉全桌其他同点牌。压在 A 上，清掉其他印刷花色相同的数字牌。保留目标和它的附牌。']
  ];
  const label=(a,b)=>'<div class="manual-section"><h3>'+a+'</h3><p>'+b+'</p></div>';
- const body='<div class="sample-line rule-glance">三队统一 21～26 点　 ·　每轮各出 7 步　 ·　共 3 轮</div><div class="book-grid"><section>'+
-   label('01　组牌和起手','从两副牌中自由选至少 30 张，须包含至少 3 张 A–10。不同副里同花同点的牌可以同时选。电脑使用标准牌组。')+
-   label('02　轮流放置首牌','双方各抽 8 张，轮流在自己尚未起牌的一队放下 A–10。每队放 1 张，放首牌不补抽。铺牌时可换掉手牌并抽一张，不占行动，但要留足首牌。')+
-   label('03　接牌方向','第二张数字牌比首牌大就递增 ↑，小就递减 ↓。以后顺着箭头接牌，或用同花色改变方向。相邻不能同点。新箭头按两张末牌的大小决定。移除队尾后恢复前一张的方向。')+
-   label('04　每次行动','铺完后各剩 5 张手牌。每次可以出一张并补牌，弃一张并补牌，或撤掉自己的一整队。空队可用任意数字牌重建。牌库空了不再补牌，没有手牌则让过。')+
-   label('05　统一计分','三队一律 <b>21～26 点</b>，有效范围内点数高的队赢 1 分。平手或都无效则无人得分。每轮双方各行动 7 次后计分，共 3 轮，先手轮换。最终总分高者胜，同分为平局。')+
-   '</section><section><h3>牌面速查</h3>'+effects.map(([id,a,b])=>'<div class="effect">'+frontCard(id)+'<div><strong>'+a+'</strong><p>'+b+'</p></div></div>').join('')+
-   '<div class="sample-line">♠10　→　♥9　→　♣7　=　26 点</div><p class="muted">先点手牌再点亮框，也可以直接拖牌。按 1–8 选手牌，Esc 取消选择。</p></section></div>';
+ const body='<div class="sample-line rule-glance">每路争取 21～26 点　·　三路都有归属时，拿下至少两路获胜</div><div class="book-grid"><section>'+
+   label('哪一方赢？','只比较同一列。只有一边在范围内，这一边领先。两边都在范围内，点数高的领先。<b>双方都不合格或同分，这一路仍待定。</b> 即使你已领先两路，也要等第三路分出胜负。')+
+   label('从哪里开始？','从两副牌里选至少 30 张，其中至少 3 张 A～10。双方各抽 8 张，轮流给自己的三路各放一张数字牌。不弃、不补，铺完各剩 5 张。数字牌不足三张的起手会自动重发。')+
+   label('轮到我能做什么？','每次选一个动作。出一张补一张，弃一张补一张，或撤掉自己一整队且不补牌。空队可以重建。牌库空后不能补牌或弃换。轮到你时手牌耗尽或没有合法行动则输。')+
+   label('怎样接牌？','第二张定升降，可以跳点。同花能逆向，<b>不能紧接同点牌</b>。如 ♣8、♠6、♥4 之后，可以接任意花色的 1～3，或用 ♥9 转为递增。')+
+   label('如何破平手？','你领先两路，第三路双方都是 22。此时撤掉自己的第三路，对方拿下这一路，你就以 2∶1 获胜。')+
+   '</section><section><h3>牌面速查</h3><p>特殊牌能挂到双方的数字牌上。每张最多挂三张，挂满后连 J 也不能直接使用。</p>'+
+   effects.map(([id,a,b])=>'<div class="effect">'+frontCard(id)+'<div><strong>'+a+'</strong><p>'+b+'</p></div></div>').join('')+
+   '<div class="sample-line">♠10　＋　♥9　＋　♣7　＝　26 点</div><p>先选手牌，再点亮框，也可以拖牌。数字键 1–8 选牌，Esc 取消。点每队的分数查看明细。</p></section></div>';
  openBox('规则手册',body,{kind:'book'});
 }
+function logText(a){
+ return R.who(a.p)+a.detail+(a.kind==='discard'&&!a.p&&a.id!=null?' · '+R.title(R.pool[a.id]):'');
+}
 function journal(){
- let body=g.history.length?[...g.history].reverse().map(x=>{
-  let stage=x.step<6?'铺牌 '+(Math.floor(x.step/2)+1):'正局 '+(Math.floor((x.step-6)/2)+1);
-  return '<li><span>第 '+x.round+' 轮 · '+stage+'</span><b class="'+(x.p?'gold':'mint')+'">'+text(x.text)+'</b></li>';
- }).join(''):'<p class="message">第一步由你决定。选数字牌，再选一个空位。</p>';
+ const body=g.history.length?[...g.history].reverse().map(x=>{
+   const stage=x.step<6?'铺牌 '+(Math.floor(x.step/2)+1):'第 '+(x.step-5)+' 步';
+   return '<li><span>'+stage+'</span><b class="'+(x.p?'gold':'mint')+'">'+text(logText(x))+'</b></li>';
+ }).join(''):'<p class="message">先出一张数字牌，开始第一队。</p>';
  openBox('对局记录','<ol class="journal">'+body+'</ol>');
 }
 let workBot=null, pendingAI=null;
@@ -197,17 +200,16 @@ function schedule(){
  stopped();
  if(page!=='game'||panel.open||R.done(g))return;
  const n=session,p=R.actor(g);
- if(p===0&&choices[0]?.kind!=='pass')return;
+ if(p===0)return;
  const begun=performance.now();
  const deliver=m=>{
    if(n!==session||page!=='game'||panel.open)return;
-   const delay=m.kind==="swap"?(pref.fast?74:160):pref.fast?230:pref.motion?700:450;
+   const delay=pref.fast?230:pref.motion?740:450;
    const readyAt=begun+delay;
    job=setTimeout(()=>{
      if(n===session&&page==='game'&&!panel.open)perform(m);
    },Math.max(0,readyAt-performance.now()));
  };
- if(!p){deliver(choices[0]);return}
  const v=R.view(g),worker=botInit();
  if(worker){pendingAI={n,v,deliver};worker.postMessage([n,v])}else deliver(AI.choose(v));
 }
@@ -216,6 +218,7 @@ function active(){
 }
 function select(id){
  if(!active()||id!==-1&&!g.hand[0].includes(id))return;
+ if(R.opening(g)&&!R.number(id)){toast('先用 A～10 给三路铺首牌');return}
  pick=pick===id?null:id;
  table();
 }
@@ -235,14 +238,14 @@ function fly(start,end,content,dur=330,turn=false){
  ani.onfinish=ani.oncancel=()=>div.remove();
 }
 function perform(m,origin){
- if(!m||R.done(g)||panel.open||page!=='game'||!choices.some(x=>R.key(x)===R.key(m)))return;
+ if(!m||R.done(g)||panel.open||page!=='game'||!R.moves(g).some(x=>R.key(x)===R.key(m)))return;
  stopped();
  let p=R.actor(g),start=origin||getOrigin(p,m.id)?.getBoundingClientRect(),
    target=m.i>=0?one('#lane-'+m.t+'-'+m.i+' .lane-cards'):one('.draw-zone');
  let arrive=target?.getBoundingClientRect();
  let legalCard=m.id>=0&&R.number(m.id),destId=m.id;
  if(legalCard&&m.i>=0)destId=R.pool[m.id].id;
- const old=g,oldPhase=R.opening(g);
+ const old=g;
  g=R.play(g,m);pick=null;saveMatch();table(false,true);
  if(m.id>=0){
    let destination=legalCard&&m.i>=0?one('[data-placed="'+p+'-'+destId+'"]'):null;
@@ -265,13 +268,12 @@ function perform(m,origin){
      if(to)fly(one('.draw-zone .card')?.getBoundingClientRect(),to.getBoundingClientRect(),back(),228,false);
    }
  }
- if(!p||m.kind!=='swap')sound(m.i>=0?(legalCard?'drop':'piece'):'shuffle');
+ sound(m.i>=0?(legalCard?'drop':'piece'):'shuffle');
  if(R.done(g)){
    const n=session;
    job=setTimeout(()=>{if(n===session&&page==='game'&&!panel.open)scoreBox()},pref.motion&&!pref.fast?875:220);
    return;
  }
- if(oldPhase&&!R.opening(g))toast('三队已就位，开始正式出牌');
  schedule();
 }
 function secondary(kind){
@@ -281,136 +283,166 @@ function secondary(kind){
 }
 function routeChoice(m,from){
  if(!active()||!m||m.id!==pick)return;
- if(m.kind==='clear')confirmBox('撤掉'+R.ports[m.i]+'？','这一步会清空这一队的所有牌，并用掉本次行动。','确认撤队',()=>perform(m));
- else perform(m,from);
+ const next=R.apply(g.board,m),winner=R.standings(next).winner;
+ const summary=outlook(m,next);
+ if(m.kind==='clear'||winner===1||(R.pool[m.id]?.r===14&&matchMedia('(pointer: coarse)').matches)){
+   const title=winner===1?'这一步会让对方获胜':m.kind==='clear'?'撤掉'+R.ports[m.i]+'？':'确认小丑的清牌范围';
+   const message=m.kind==='clear'?'整队移除，本次行动不补牌。':'';
+   confirmBox(title,message+text(summary),m.kind==='clear'?'确认撤队':'确认出牌',()=>perform(m,from));
+ }else perform(m,from);
 }
 function prompt(){
- let opening=R.opening(g);
- if(R.done(g))return '本轮已结算。可以查看记录或打开比分。';
- if(R.actor(g))return g.last?'你已行动，等待对手出牌。':'等待对手出首牌。';
- if(!g.hand[0].length)return '已经没有手牌，本次自动让过。';
+ if(R.done(g))return g.result.winner?'对方获胜。可以查看整局记录。':'你赢了！可以查看整局记录。';
+ if(R.actor(g))return g.last?'等待对手出牌。':'对手先铺首牌。';
  if(pick===null){
-   if(opening&&!g.hand[0].some(R.number))return '没有数字牌。选一张手牌，点「换牌」继续抽取。';
-   if(opening)return '选 A–10，再点自己的一处空位。起手可以先换牌。';
-   return '选择手牌或直接拖到目标。三队都以 21～26 点为有效范围。';
+   if(R.opening(g))return '用 A～10 铺满自己的三路，铺牌期不补牌。';
+   if(g.step===6)return '首牌已齐。选牌后可接牌或弃牌，也可以整队撤掉。';
+   if(!g.draw[0].length)return '牌库已空，打出手牌或撤队。';
+   if(g.score[0]===2&&g.score[1]===0)return '你领先两路，只差最后一路分出归属。';
+   return '选手牌看落点，点分数查看明细。三路都有归属即结算。';
  }
- if(pick===-1)return '选择要撤掉的己方队伍。确认后本次行动结束。';
- const c=R.pool[pick],available=choices.filter(m=>m.id===pick),can=available.some(x=>x.i>=0);
- if(opening){
-   if(!R.number(pick))return available.length?'特殊牌不能当首牌，可以先换掉或留在手中。':'首牌只能选 A–10。';
-   return R.title(c)+'　选择己方空位，放下后不补牌。';
- }
- const detail=['','','','','','','','','','','','移除一张数字牌和加成','反转一队的方向，改为'+R.suitNames[c.s],'让一张数字牌增加 5 点','把己方末牌移到右一队，第三队移至第一队'];
- if(!can)return R.title(c)+'　没有合法落点。可以另选一张或弃牌。';
- return R.title(c)+'　'+(R.number(pick)?'顺箭头或同花色接牌，相邻不能同点。':detail[c.r]+'。');
+ if(pick===-1)return '选择要撤掉的己方队伍。撤队不补牌。';
+ const c=R.pool[pick];
+ if(R.opening(g))return R.number(pick)?R.title(c)+'　选择自己的空位，不补牌。':'铺牌期只能打 A～10。';
+ if(!choices.some(m=>m.id===pick&&m.i>=0))return R.title(c)+' 没有合法落点。'+(g.draw[0].length?'可以另选一张或弃牌。':'请另选行动。');
+ const detail={11:'移除目标及全部附牌',12:'反转队尾方向，改用'+R.suitNames[c.s],13:'让所选牌的计分翻倍',14:'选 A 清同花，选 2～10 清同点。双方都会受影响'};
+ return R.title(c)+'　'+(R.number(pick)?'顺箭头或同花色接牌，不能紧接同点。':detail[c.r]+'。');
 }
 function calcMark(board,t,i){
  const n=R.sum(board[t][i]),cap=R.caps[i],valid=R.weight(n,i),winner=R.leader(board,i);
  let mark=!n?'未起牌':n>cap?'超 '+(n-cap)+' 点':!valid?'差 '+(21-n)+' 点':winner<0?'平手':winner===t?'领先':'落后';
  return {n,mark,cl:n>cap?'over':valid&&t===winner?'won':''};
 }
+function effects(v){
+ return v.faces.map(id=>R.title(R.pool[id])).join('、');
+}
+function inspectLane(t,i){
+ const cards=g.board[t][i],l=cards.at(-1),state=calcMark(g.board,t,i);
+ const detail=cards.map((v,k)=>{
+   const m=choices.find(x=>x.t===t&&x.i===i&&x.k===k&&x.id===pick);
+   return '<div class="effect breakdown">'+frontCard(v.id)+'<div><strong>'+R.name(R.pool[v.id])+'　'+R.value(v)+' 点</strong><p>'+
+    (v.faces.length?text(effects(v)):'无附牌')+(v.faces.length===3?' · 已挂满':'')+'</p></div>'+
+    (m?'<button class="btn" data-target-index="'+choices.indexOf(m)+'">选这张</button>':'')+'</div>';
+ }).join('');
+ const end=l?'　'+R.suitNames[l.s]+' · '+R.dirs[l.d+1]:'';
+ openBox((t?'对方':'我方')+R.ports[i]+'　'+state.n+' 点','<p>'+state.mark+end+'</p>'+detail,{kind:'narrow'});
+}
 function lane(t,i,highlight){
- const b=g.board,a=b[t][i],l=a.at(-1),opening=R.opening(g),{n,mark,cl}=calcMark(b,t,i);
- let matches=choices.filter(m=>pick!==null&&m.id===pick&&m.i===i&&m.t===t);
+ const a=g.board[t][i],l=a.at(-1),opening=R.opening(g),{n,mark,cl}=calcMark(g.board,t,i);
+ const matches=choices.filter(m=>pick!==null&&m.id===pick&&m.i===i&&m.t===t);
  const target=matches.find(m=>m.k<0);
  const targetAttrs=m=>' role="button" tabindex="0" data-move="'+choices.indexOf(m)+'"';
  const last=highlight&&g.last?.t===t&&g.last?.i===i;
+ const who=(t?'对方':'我方')+R.ports[i];
+ const tag=target?'div':'button';
  let html='<div id="lane-'+t+'-'+i+'" class="berth '+(t?'ai':'mine')+(target?' possible':'')+(last?' last-play':'')+'"'+
-   (target?targetAttrs(target):'')+' data-lane="'+t+'-'+i+'" aria-label="'+(t?'对方':'己方')+R.ports[i]+'，'+n+' 点">'+
-   '<div class="reading"><div class="side-tag">'+(t?'对手':'我方')+'</div><span class="total '+cl+'">'+n+'</span><span class="flag '+cl+'">'+mark+'</span>'+
+   (target?targetAttrs(target):'')+' data-lane="'+t+'-'+i+'" aria-label="'+who+'，'+n+' 点">'+
+   '<'+tag+' class="reading" '+(target?'':'data-inspect="'+t+'-'+i+'" aria-label="查看'+who+'明细"')+'><span class="side-tag">'+(t?'对方':'我方')+'</span><span class="total '+cl+'">'+n+'</span><span class="flag '+cl+'">'+mark+'</span>'+
    (l?'<span class="direction" title="'+R.suitNames[l.s]+R.dirs[l.d+1]+'">'+use('suit'+l.s,l.s%2?'red':'')+['↓','↕','↑'][l.d+1]+'</span>':'')+
-   '</div><div class="lane-cards" style="--gaps:'+Math.max(1,a.length-1)+'">';
+   '</'+tag+'><div class="lane-cards '+(a.length>5?'crowded':'')+'" style="--gaps:'+Math.max(1,a.length-1)+'">';
  if(!l){
    html+='<div class="empty-place">'+(target?icon('plus',32):use('compass','mark'))+
      '<span class="hint-label">'+(target?'放到这里':opening?(t?'等待首牌':'首牌 A–10'):'空位')+'</span></div>';
  }
  html+=a.map((v,k)=>{
    const m=matches.find(m=>m.k===k),c=R.pool[v.id];
-   let effect=(v.k?'K +5 ':'')+(v.q?'Q '+R.suits[v.s]:'');
-   let label=(t?'对方':'己方')+R.ports[i]+' '+R.name(c)+' '+effect;
-   return '<span data-placed="'+t+'-'+v.id+'" class="card faceup'+(m?' called':'')+'" '+(m?targetAttrs(m):'')+' title="'+label+'" aria-label="'+label+'">'+front(c)+
-    (effect?'<span class="attachment">'+(v.k?'<b>+5</b>':'')+(v.q?'<b class="q">Q'+R.suits[v.s]+'</b>':'')+'</span>':'')+'</span>';
+   const amount=v.k?'<b>×'+(2**v.k)+'</b>':'';
+   const queen=v.q?'<b class="q">Q'+R.suits[v.s]+'</b>':'';
+   const joker=v.faces.length>v.k+v.q?'<b class="jkr">★</b>':'';
+   const label=who+' '+R.name(c)+'，'+R.value(v)+' 点 '+effects(v)+(v.faces.length===3?'，已挂满':'');
+   return '<span data-placed="'+t+'-'+v.id+'" class="card faceup'+(m?' called':'')+'" '+(m?targetAttrs(m):'')+' title="'+text(label)+'" aria-label="'+text(label)+'">'+front(c)+
+    (v.faces.length?'<span class="attachment'+(v.faces.length===3?' locked':'')+'">'+amount+queen+joker+'</span>':'')+'</span>';
  }).join('');
  return html+'</div></div>';
 }
 function ribbon(i){
- let w=R.leader(g.board,i);
+ const w=R.leader(g.board,i);
+ const tied=w<0&&R.weight(R.sum(g.board[0][i]));
  return '<div class="ribbon"><h3>'+R.ports[i]+'</h3><i class="ribbon-rule"></i><span class="range">21 – 26</span>'+
-  '<span class="win-sign '+(w?'coral':'mint')+'">'+(w<0?'':w?'↑ 对手':'↓ 我方')+'</span></div>';
+  '<span class="win-sign '+(w<0?'muted':w?'coral':'mint')+'">'+(w<0?tied?'平手':'待定':w?'对方':'我方')+'</span></div>';
 }
 function table(fresh=false,highlight=false){
- choices=R.moves(g);
- let ai=R.actor(g),opening=R.opening(g),done=R.done(g),your=!done&&!ai;
- let aux=opening?'swap':'discard',canSwap=your&&choices.some(m=>m.kind===aux&&m.id===pick);
- let canClear=your&&choices.some(m=>m.kind==='clear');
- let phase=done?'本轮结束':ai?'对手思考中':'轮到你了';
- let hint=opening?'铺首牌 '+g.board[0].filter(a=>a.length).length+' / 3':'正局 '+Math.min(7,1+Math.floor((g.step-6)/2))+' / 7';
+ const ai=R.actor(g),opening=R.opening(g),done=R.done(g),your=!done&&!ai;
+ choices=your?R.moves(g):[];
+ const canDiscard=choices.some(m=>m.kind==='discard'&&m.id===pick);
+ const canClear=choices.some(m=>m.kind==='clear');
+ const phase=done?'本局结束':ai?'对手思考中':'轮到你了';
+ const hint=opening?'铺首牌 '+g.board[0].filter(a=>a.length).length+' / 3':'第 '+(g.step-5-(done?1:0))+' 步';
  const board=R.ports.map((_,i)=>'<section class="column">'+lane(1,i,highlight)+ribbon(i)+lane(0,i,highlight)+'</section>').join('');
  const hand=g.hand[0].map((id,j)=>{
-   let c=R.pool[id],label=R.name(c),sel=pick===id;
-   return '<button class="card '+(sel?'selected ':'')+(opening&&!R.number(id)?'transient ':'')+
+   const c=R.pool[id],label=R.name(c),sel=pick===id;
+   const playable=choices.some(m=>m.id===id&&m.i>=0);
+   return '<button class="card '+(sel?'selected ':'')+(your&&!playable?'transient ':'')+
     (fresh&&pref.motion?'dealt':'')+'" style="--delay:'+(j*35)+'ms" data-hand="'+id+'" aria-label="'+label+'" aria-pressed="'+sel+'" '+(your?'':'disabled ')+
     'title="'+label+(c.r>10?' · '+R.types[c.r]:'')+'">'+front(c)+'<span class="hotkey">'+(j+1)+'</span></button>';
  }).join('');
- const last=g.last?.text||'首牌阶段，双方各抽 8 张';
- ui.innerHTML='<main class="room"><header class="nav"><div class="player-tag"><div class="profile-icon">'+use('compass')+'</div><div><h3>'+levels[g.level]+' · '+names[g.level]+'</h3><small>手牌 '+g.hand[1].length+'　牌库 '+g.draw[1].length+'</small></div><div class="backrow">'+arr(g.hand[1].length,()=>emptyCard(true))+'</div></div>'+
-   '<div class="scorehead"><div class="score-container">我方 <b>'+g.score[0]+'</b></div><div class="midmark"><strong>第 '+g.round+' / 3 轮</strong><div class="pegrow">'+arr(3,i=>'<i class="'+(i+1===g.round?'now':i<g.round?'full':'')+'"></i>')+'</div></div><div class="score-container right"><b>'+g.score[1]+'</b> 对手</div></div>'+
-   '<div class="nav-tools cluster">'+icoBtn('journal','对局记录','log')+icoBtn('rules','规则手册','book')+soundBtn()+icoBtn('settings','设置','gear')+icoBtn('home','保存并返回主菜单','home')+'</div></header>'+
+ const last=g.last?logText(g.last):'双方各抽 8 张，先铺三路';
+ const pending=3-g.score[0]-g.score[1];
+ const peg=arr(3,i=>'<i class="led-'+(R.leader(g.board,i)+1)+'"></i>');
+ const tools=icoBtn('journal','对局记录','log')+icoBtn('rules','规则手册','book')+soundBtn()+icoBtn('settings','设置','gear')+icoBtn('home','保存并返回主菜单','home');
+ const opponent=levels[g.level]+' · '+names[g.level];
+ ui.innerHTML='<main class="room"><header class="nav"><div class="player-tag"><div class="profile-icon">'+use('compass')+'</div><div><h3>'+opponent+'</h3><small>手牌 '+g.hand[1].length+'　牌库 '+g.draw[1].length+'</small></div><div class="backrow">'+arr(g.hand[1].length,()=>emptyCard(true))+'</div></div>'+
+   '<div class="scorehead"><div class="score-container">我方 <b>'+g.score[0]+'</b></div><div class="midmark"><strong>'+(done?'已结束':'待定 '+pending+' 路')+'</strong><div class="pegrow">'+peg+'</div></div><div class="score-container right"><b>'+g.score[1]+'</b> 对方</div></div>'+
+   '<div class="nav-tools cluster">'+tools+'</div></header>'+
    '<section class="mat">'+use('compass','watermark')+board+'</section>'+
    '<div class="announcement"><span class="phase-tag '+(ai?'thinking':'')+'"><i class="glow"></i>'+phase+'<b>'+hint+'</b></span><div id="guidance" aria-live="polite">'+prompt()+'</div><button data-do="journal" title="'+text(last)+'" class="last-action">'+icon('log',16)+text(last)+'</button></div>'+
-   '<div class="deck-rail"><div class="draw-zone">'+emptyCard()+'<div><b>我的牌库</b><small>剩 <span class="num">'+g.draw[0].length+'</span> 张</small><div class="stock"><span style="width:'+(100*g.draw[0].length/g.decks[0].length)+'%"></span></div></div></div>'+
+   '<div class="deck-rail"><div class="draw-zone">'+emptyCard()+'<div><b>我的牌库</b><small>剩 <span class="num">'+g.draw[0].length+'</span> 张</small><div class="stock"><span style="width:'+(100*g.draw[0].length/g.deckSizes[0])+'%"></span></div></div></div>'+
    '<div class="hand">'+(hand||'<span class="emptyhand">手牌已用完</span>')+'</div><div class="rail-actions">'+
-   (done?btn('result','查看比分','log','primary')+btn('home','主菜单','home'):
-    '<button data-do="'+aux+'" class="btn" '+(canSwap?'':'disabled')+'>'+icon(opening?'swap':'bin')+(opening?'换牌':'弃牌')+'</button>'+
+   (done?btn('result','查看结果','log','primary')+btn('home','主菜单','home'):
+    (opening?'<span class="opening-note">首牌 A～10</span>':'<button data-do="discard" class="btn" '+(canDiscard?'':'disabled')+'>'+icon('bin')+'弃牌</button>')+
     (pick!==null?btn('unpick','取消','close'):'<button data-do="clear" class="btn" '+(canClear?'':'disabled')+'>'+icon('redo')+'撤队</button>'))+'</div></div></main>';
  if(fresh)sound('shuffle');
 }
-
-
 function scoreBox(){
  if(!R.done(g))return;
- const last=g.rounds.at(-1),end=R.over(g),pts=end?g.score:last.points;
- const title=end?(pts[0]===pts[1]?'平局':pts[0]>pts[1]?'你赢了！':'对手获胜'):'第 '+g.round+' 轮结算';
- const row=(t,i)=>{let n=last.totals[t][i];return '<b class="num '+(last.leaders[i]===t?'mint':!R.weight(n,i)?'invalid':'')+'">'+n+'</b>'};
- let report=R.ports.map((port,i)=>'<div class="result-row"><span>'+port+'</span>'+row(0,i)+row(1,i)+'<span class="'+(last.leaders[i]===0?'mint':'gold')+'">'+
-  (last.leaders[i]<0?'均不得分':last.leaders[i]===0?'我方 +1':'对手 +1')+'</span></div>').join('');
- let wrap='<div class="tally"><span>我方</span><strong>'+g.score[0]+' <i>∶</i> '+g.score[1]+'</strong><span>对手</span></div><div class="caption">'+(end?'最终比分':'累计比分')+'</div>'+
- '<div class="result-row header"><span>本轮</span><span>我方</span><span>对手</span><span>得分</span></div>'+report+
- '<p class="rounds">'+g.rounds.map((q,i)=>'第 '+(i+1)+' 轮　'+q.points.join(' ∶ ')).join('　 · 　')+'</p>'+
- '<div class="cluster end">'+btn('dismiss','查看牌桌')+(end?btn('home','主菜单','home')+btn('new','再来一局','redo','primary'):btn('next','下一轮','arrow','primary'))+'</div>';
+ const {winner,reason}=g.result;
+ const title=winner?'对方获胜':'你赢了！';
+ const explanation={sold:'三路均已分出归属',empty:(winner?'我方':'对方')+'手牌已用完',stuck:(winner?'我方':'对方')+'已无合法行动',resign:(winner?'我方':'对方')+'已认输'}[reason];
+ const leaders=R.standings(g.board).leaders;
+ const row=(t,i)=>{const n=R.sum(g.board[t][i]);return '<b class="num '+(leaders[i]===t?'mint':!R.weight(n)?'invalid':'')+'">'+n+'</b>'};
+ const report=R.ports.map((port,i)=>'<div class="result-row"><span>'+port+'</span>'+row(0,i)+row(1,i)+'<span class="'+(leaders[i]===0?'mint':'gold')+'">'+
+  (leaders[i]<0?'待定':leaders[i]===0?'我方':'对方')+'</span></div>').join('');
+ const buttons=btn('dismiss','查看牌桌')+btn('home','主菜单','home')+btn('new','再来一局','redo','primary');
+ const wrap='<div class="tally"><span>我方</span><strong>'+g.score[0]+' <i>∶</i> '+g.score[1]+'</strong><span>对方</span></div><div class="caption">'+explanation+'</div>'+
+  '<div class="result-row header"><span>商队</span><span>我方</span><span>对方</span><span>归属</span></div>'+report+
+  '<div class="cluster end">'+buttons+'</div>';
  openBox(title,wrap,{kind:'results'});
  sound('piece');
 }
-function next(){
- if(!R.done(g)||R.over(g))return;
- g=R.next(g);saveMatch();enterGame(true);
+function outlook(m,b){
+ const pieces=[];
+ for(let t=0;t<2;t++)for(let i=0;i<3;i++){
+   const before=g.board[t][i],after=b[t][i];
+   if(before===after)continue;
+   const target=(t?'对方':'我方')+R.ports[i];
+   if(R.pool[m.id]?.r===12){
+     const v=after.at(-1);
+     pieces.push(target+(m.k===after.length-1?' '+R.suitNames[v.s]+' · '+R.dirs[v.d+1]:'，队尾暂时不变'));
+   }else if(R.sum(before)!==R.sum(after))pieces.push(target+' '+R.sum(before)+' → '+R.sum(after));
+ }
+ const {winner,score}=R.standings(b);
+ if(winner!==null)pieces.push((winner?'对方赢':'你赢')+' '+score.join('∶'));
+ return pieces.join('　')||'只挂上小丑，本次没有其他牌被清除。';
 }
 function preview(m){
  if(!active()||!m||m.i<0)return;
- let b=R.apply(g.board,m),i=m.i,t=m.t,card=R.pool[m.id],n=R.sum(g.board[t][i]);
- const mark=calcMark(b,t,i);
- const s=one('#lane-'+t+'-'+i+' .reading');
- if(!s)return;
- s.classList.add('being');one('.total',s).textContent=mark.n;
- one('.flag',s).textContent=mark.mark;
- let extra='';
- if(card?.r===14){
-  const next=(i+1)%3,mark2=calcMark(b,t,next),d=one('#lane-'+t+'-'+next+' .reading');
-  d.classList.add('being');one('.total',d).textContent=mark2.n;one('.flag',d).textContent=mark2.mark;
-  extra='　'+R.ports[next]+' → '+mark2.n;
+ const b=R.apply(g.board,m);
+ for(let t=0;t<2;t++)for(let i=0;i<3;i++){
+   const a=g.board[t][i],next=b[t][i];
+   if(a===next&&R.leader(b,i)===R.leader(g.board,i))continue;
+   const mark=calcMark(b,t,i),s=one('#lane-'+t+'-'+i+' .reading');
+   s.classList.add('being');one('.total',s).textContent=mark.n;one('.flag',s).textContent=mark.mark;
+   for(const v of a)if(!next.some(n=>n.id===v.id))one('[data-placed="'+t+'-'+v.id+'"]')?.classList.add('will-remove');
  }
- if(card?.r===12){
-  let v=b[t][i].at(-1);extra='　'+R.suitNames[v.s]+'，'+R.dirs[v.d+1];
- }
- $('guidance').textContent='预览　'+(t?'对方':'我方')+R.ports[i]+'　'+n+' → '+mark.n+' 点　'+mark.mark+extra;
+ $('guidance').textContent=outlook(m,b);
 }
 function clearPreview(){
  if(page!=='game')return;
  all('.reading.being').forEach(s=>{
-   let [t,i]=s.closest('.berth').dataset.lane.split('-').map(Number),m=calcMark(g.board,t,i);
+   const [t,i]=s.closest('.berth').dataset.lane.split('-').map(Number),m=calcMark(g.board,t,i);
    s.classList.remove('being');one('.total',s).textContent=m.n;one('.flag',s).textContent=m.mark;
  });
- all('.around').forEach(b=>b.classList.remove('around'));
+ all('.around,.will-remove').forEach(b=>b.classList.remove('around','will-remove'));
  if($('guidance'))$('guidance').textContent=prompt();
 }
 let drag=null,lastDrop=0;
@@ -422,6 +454,11 @@ function hoverMove(el){
  if(!el)return;
  el.classList.add('around');preview(choices[+el.dataset.move]);
 }
+ui.addEventListener('focusin',e=>{
+ const el=e.target.closest('[data-move]');
+ if(el&&pick!==null)hoverMove(el);
+});
+ui.addEventListener('focusout',e=>{if(e.target.closest('[data-move]'))clearPreview()});
 ui.addEventListener('pointerover',e=>{
  if(page!=='game'||drag||pick===null)return;
  let el=e.target.closest('[data-move]');if(el)hoverMove(el);
@@ -479,9 +516,8 @@ function dispatch(act){
   case 'accept':{const cb=confirmAction;confirmAction=null;closeBox(true);if(cb)cb();break}
   case 'journal':journal();break;
   case 'unpick':pick=null;table();break;
-  case 'swap':case 'discard':secondary(act);break;
+  case 'discard':secondary(act);break;
   case 'clear':select(-1);break;
-  case 'next':next();break;
   case 'result':scoreBox();break;
   default:if(page==='deck')editAction(act);
  }
@@ -493,9 +529,11 @@ document.addEventListener('click',e=>{
   if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)dismiss();
   return;
  }
- const el=e.target.closest('[data-do],[data-level],[data-hand],[data-move],[data-toggle],[data-pool],[data-pack],[data-slot]');
+ const el=e.target.closest('[data-do],[data-inspect],[data-target-index],[data-level],[data-hand],[data-move],[data-toggle],[data-pool],[data-pack],[data-slot]');
  if(!el||el.disabled)return;
  const data=el.dataset;
+ if(data.inspect){inspectLane(...data.inspect.split('-').map(Number));return}
+ if(data.targetIndex!=null){const m=choices[+data.targetIndex];closeBox(true);routeChoice(m);return}
  if(data.hand!=null){sound('flip');select(+data.hand);return}
  if(data.move!=null){routeChoice(choices[+data.move]);return}
  sound();

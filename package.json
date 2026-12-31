@@ -1,0 +1,10 @@
+{
+  "name": "wind-harbor",
+  "version": "3.0.0",
+  "private": true,
+  "description": "风港 · 两人商队牌，支持离线和在线房间",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": { "node": ">=22.13" }
+}
