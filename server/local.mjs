@@ -25,7 +25,7 @@ export function localServer(file){
   const {store,db}=localStore(file);
   // Only a specially prepared copy of index.html enables this one local
   // file. An audio file dropped into an ordinary checkout stays private.
-  const bundled=readFileSync(resolve(root,'index.html'),'utf8').includes('<meta name="windharbor-radio"');
+  const bundled=readFileSync(resolve(root,'index.html'),'utf8').includes('<meta name="caravan-radio"');
   const server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://localhost');
@@ -63,7 +63,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
   const host=process.env.HOST||'127.0.0.1';
   const file=process.env.ROOM_DB||resolve(root,'.data/rooms.sqlite');
   const app=localServer(file);
-  app.listen(Number(process.env.PORT||8787),host,()=>console.log('Wind Harbor http://'+host+':'+app.address().port+'/'));
+  app.listen(Number(process.env.PORT||8787),host,()=>console.log('商队牌 http://'+host+':'+app.address().port+'/'));
   process.once('SIGINT',()=>app.close());
   process.once('SIGTERM',()=>app.close());
 }

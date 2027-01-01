@@ -15,7 +15,7 @@ function offlineLink(code=''){
 const timerOptions=[30,60,90,0];
 const timerLabel=seconds=>seconds?'每步 '+seconds+' 秒':'不限时';
 function timerField(){
- const saved=read('windharbor.timer.v1',60),secs=timerOptions.includes(saved)?saved:60;
+ const saved=read('caravan.timer.v1',60),secs=timerOptions.includes(saved)?saved:60;
  return '<label>建房时限<select id="room-clock">'+timerOptions.map(n=>'<option value="'+n+'" '+(n===secs?'selected':'')+'>'+timerLabel(n)+'</option>').join('')+'</select></label>'+
   '<small id="clock-help" class="clock-help">'+clockHelp(secs)+'</small>';
 }
@@ -27,35 +27,47 @@ function setupRoom(code=''){
    openBox('好友联机','<p class="message">本地文件支持离线练习。请打开在线版创建房间，或加入朋友的牌局。</p>'+offlineLink(code),{kind:'narrow'});
    return;
  }
- const name=read('windharbor.name.v1','');
+ const name=read('caravan.name.v1','');
  const slots=pref.slots.map((d,i)=>d.cards?'<option value="'+i+'" '+(i===pref.active?'selected':'')+'>'+text(d.label)+' · '+d.cards.length+' 张</option>':'').join('');
  const recent=net.getSeats().slice(0,3);
  const recentList=recent.length&&!code?'<div class="recent-rooms"><small>最近的房间</small>'+
    recent.map(x=>'<button data-do="reconnect-'+x.code+'" class="bare">'+net.format(x.code)+'</button>').join('')+'</div>':'';
  const content='<div class="join-form">'+
-   (code?'<p class="invite-intro">朋友邀请你对局。时限由房主设置。计时局每人每局两次加时，用完再超时自动代打一步。</p>':'')+
+   (code?'<p class="invite-intro">朋友邀请你对局。时限由房主设置。双方先核对牌组，准备后才发牌。计时局每人每局两次加时，用完再超时自动代打一步。</p>':'')+
    '<label>昵称<input id="player-name" maxlength="12" autocomplete="off" placeholder="选填，默认显示房主或来客" value="'+text(typeof name==='string'?name:'')+'"></label>'+
    '<label>本局牌组<select id="room-deck">'+slots+'</select></label>'+
    (!code?timerField()+btn('host-room','创建双人房间','players','primary')+'<div class="or"><span>或加入已有房间</span></div>':'')+
    '<div class="code-input"><input id="join-code" aria-label="房间码或邀请链接" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="512" placeholder="粘贴邀请链接或输入房间码" value="'+(code?net.format(code):'')+'">'+
    btn('join-room',code?'确认加入':'加入','',code?'primary':'')+'</div>'+
    '<div id="room-error" class="room-error" role="alert"></div>'+recentList+
-   '<small>仅限两人。房间在最后一次操作 24 小时后过期。用原浏览器可以重进。</small></div>';
+   '<small>入座后双方牌组锁定并公开组成，手牌与抽牌顺序保密。房间闲置 24 小时后过期，原浏览器可重进。</small></div>';
  openBox(code?'加入好友的房间':'好友联机',content,{kind:'narrow room-setup',dismiss:()=>net.setLink('')});
  $('room-clock')?.addEventListener('change',e=>{$('clock-help').textContent=clockHelp(+e.target.value)});
  if(code)one('[data-do="join-room"]').focus({preventScroll:true});
 }
-async function enterRoom(action,code=''){
+async function enterRoom(action,code='',confirmed=false){
  if(net.busy||net.current)return;
  if(action==='join'){
    code=net.parseCode($('join-code')?.value);
    if(!code){roomNotice('请输入 10 位房间码，也可以粘贴完整邀请链接。');return}
  }
  const name=($('player-name')?.value||'').trim();
- const deck=pref.slots[Number($('room-deck')?.value??pref.active)]?.cards;
- const turnSeconds=action==='create'?Number($('room-clock')?.value??60):undefined;
- if(action==='create'&&timerOptions.includes(turnSeconds))store('windharbor.timer.v1',turnSeconds);
- if(action!=='state')store('windharbor.name.v1',name);
+ const index=Number($('room-deck')?.value??pref.active),deck=pref.slots[index]?.cards;
+ const secs=Number($('room-clock')?.value??60);
+ const turnSeconds=action==='create'?secs:undefined;
+ if(!confirmed&&action!=='state'&&!(action==='join'&&net.getSeats().some(s=>s.code===code))){
+   const invite=!$('room-clock'),entered=$('join-code')?.value||'';
+   const reopen=saved=>{
+     setupRoom(invite?code:'');
+     $('player-name').value=name;
+     $('room-deck').value=String(saved?pref.active:index);
+     $('join-code').value=entered;
+     if($('room-clock')){$('room-clock').value=String(secs);$('clock-help').textContent=clockHelp(secs)}
+   };
+   if(defaultPrompt(index,()=>{reopen(false);enterRoom(action,code,true)},reopen))return;
+ }
+ if(action==='create'&&timerOptions.includes(turnSeconds))store('caravan.timer.v1',turnSeconds);
+ if(action!=='state')store('caravan.name.v1',name);
  if(!panel.open)openBox('正在重连','<p class="message">正在取回房间与席位…</p>',{kind:'narrow',lock:true});
  panel.dataset.lock='true';
  const field=$('room-error');
@@ -76,25 +88,38 @@ async function enterRoom(action,code=''){
    }else toast(e.message);
  }
 }
+function reviewLineups(r){
+ const ready=r.requests[0];
+ const state=(i)=>'<span>'+text(r.names[i])+'<small class="'+(r.requests[i]?'mint':'muted')+'">'+(r.requests[i]?'已准备':'未准备')+'</small></span>';
+ ui.innerHTML='<main class="lobby review"><section class="lobby-card">'+
+  '<div class="spread"><button class="bare" data-do="home">'+icon('home')+'主菜单</button><span class="gold">'+timerLabel(r.turnSeconds)+'</span>'+soundBtn()+'</div>'+
+  '<h1>双方牌组</h1><p>牌组已锁定。双方准备后才发牌，随机决定先手。'+(r.turnSeconds?'每人每局 2 次加时，用完再超时自动代打。':'')+'</p>'+
+  '<div class="ready-names">'+state(0)+state(1)+'</div>'+lineupTable(r.lineups)+
+  '<div class="ready-foot"><span id="review-status" role="status"></span>'+
+  btn('ready',ready?'取消准备':'准备好了',ready?'back':'check',ready?'':'primary')+'</div>'+
+  (!r.seat?'<button class="bare stop-room" data-do="close-room">关闭房间</button>':'')+
+  '</section></main>';
+}
 function lobby(){
  navigate('lobby');
  const r=net.current;
+ if(r.lineups?.[1]){reviewLineups(r);return}
  const share=typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
  const links=share?'<div class="share-actions">'+btn('copy-link','复制链接','link')+btn('share-link','分享邀请','players','primary')+'</div>':btn('copy-link','复制邀请链接','link','primary');
- ui.innerHTML='<main class="lobby">'+edge+'<section class="lobby-card">'+
+ ui.innerHTML='<main class="lobby"><section class="lobby-card">'+
    '<div class="spread"><button class="bare" data-do="home">'+icon('home')+'主菜单</button>'+soundBtn()+'</div>'+
-   '<div class="lobby-emblem">'+use('compass')+'</div><h1>等待好友入座</h1>'+
+   '<div class="lobby-emblem">'+use('chip')+'</div><h1>等待好友入座</h1>'+
    '<div class="seat-row">'+icon('players')+'<span>'+text(r.names[0])+'</span><i class="dotsep"></i>'+r.deckSize+' 张牌</div>'+
    '<div class="lobby-time">'+timerLabel(r.turnSeconds)+(r.turnSeconds?'　·　每人 2 次加时，用完再超时代打':'')+'</div>'+
    '<button class="ticket" data-do="copy-code" title="点击复制房间码"><small>房间码</small><strong>'+net.format(r.code)+'</strong>'+icon('copy')+'</button>'+
    '<div class="invite-box"><input id="invite-url" aria-label="邀请链接" readonly value="'+text(net.inviteUrl(r.code))+'">'+links+'</div>'+
-   '<p id="waiting-note" role="status">把链接发给一位朋友。对方加入后自动开局，首局随机先手。</p>'+
+   '<p id="waiting-note" role="status">把链接发给一位朋友。好友入座后先核对双方牌组，准备好再发牌。</p>'+
    '<div class="lobby-foot"><button class="bare" data-do="close-room">关闭房间</button><small>24 小时无操作后过期</small></div>'+
    '</section></main>';
  $('invite-url').addEventListener('focus',e=>e.target.select());
 }
 function restorePractice(){
- g=R.restore(read('windharbor.game.v3'));
+ g=R.restore(read('caravan.game.v3'));
  menu();
 }
 function leaveRoom(){
@@ -111,7 +136,7 @@ function updateTurnClock(){
  clearTimeout(clockJob);
  const el=$('turn-clock'),left=net.remaining(),room=net.current;
  if(!el||left===null||!room?.turnSeconds){RADIO.warning(false);return}
- stockClock();
+ lineupClock();
  const secs=Math.ceil(left/1000),ourTurn=R.actor(g)===0;
  RADIO.warning(ourTurn&&secs>0&&secs<=5);
  const pct=Math.max(0,Math.min(1,left/(room.turnSeconds*1000)));
@@ -174,8 +199,8 @@ function undoStatus(room){
 function requestUndo(){
  if(!net.current?.undo?.canAsk||net.offline||net.busy||!g.last)return;
  const expected=g;
- const note=(g.last.kind==='play'&&g.hand[0].length===5||g.last.kind==='discard')?'补到手的牌会放回余牌重新洗。':'';
- confirmBox('申请悔牌？',logText(g.last)+'。'+note+'双方每局合计只能悔牌一次。对方同意后才撤回，等待期间对方仍可出牌。','发送申请',()=>{
+ const note=(g.last.kind==='play'&&g.hand[0].length===5||g.last.kind==='discard')?'补到手的牌会放回牌库重新洗。':'';
+ confirmBox('申请悔牌？',logText(g.last)+'。'+note+'双方每局合计只能悔牌一次。须对方同意，计时继续。下一步出牌后申请失效。','发送申请',()=>{
    if(g!==expected||!net.current?.undo?.canAsk){toast('对方已经行动，无法撤回。');return}
    net.send('undo-request');
  });
@@ -192,8 +217,11 @@ function roomStatus(){
    badge.className='net-badge '+(net.offline?'lost':room.peerOnline?'live':'away');
    badge.textContent=net.offline?'重连中':room.peerOnline?'在线':'暂离';
  }
+ const status=$('review-status');
+ if(status)status.textContent=net.offline?'正在重新连接…':net.busy?'正在确认…':
+   room.requests[0]?'正在等对方准备':room.requests[1]?'对方已准备':'核对好就可以准备了';
  const tag=$('waiting-note');
- if(tag)tag.textContent=net.offline?'正在重连。房间仍保留，请稍候。':'把链接发给一位朋友。对方加入后自动开局，首局随机先手。';
+ if(tag)tag.textContent=net.offline?'正在重连。房间仍保留，请稍候。':'把链接发给一位朋友。好友入座后先核对双方牌组，准备好再发牌。';
  const board=one('.room');
  if(board){
    board.classList.toggle('syncing',net.busy||net.offline);
@@ -206,11 +234,18 @@ function roomStatus(){
  }
  const peer=$('room-peer');
  if(peer)peer.textContent=net.offline?'网络中断，正在重连':room.peerOnline?'对方在线':'对方暂离，可用原浏览器重进';
- for(const b of all('[data-do="rematch"],[data-do="resign"],[data-do="close-room"]'))b.disabled=net.busy||net.offline;
+ for(const b of all('[data-do="ready"],[data-do="rematch"],[data-do="resign"],[data-do="close-room"]'))b.disabled=net.busy||net.offline;
 }
 function roomChanged(room,previous){
  const next=room.game;
- if(!next){lobby();sound('room');return}
+ if(!next){
+   // Keep scroll position when the other player readies on a small screen.
+   const reviewing=page==='lobby'&&previous?.lineups?.[1],scroll=window.scrollY;
+   const keepClose=reviewing&&panel.open&&one('[data-do="accept"]',panel);
+   if(keepClose)reviewLineups(room);else lobby();
+   if(reviewing)window.scrollTo(0,scroll);
+   sound('room');return;
+ }
  if(!previous?.game||room.number!==previous.number||page!=='game'){
    g=next;enterGame(!next.step);return;
  }
@@ -232,7 +267,7 @@ function roomChanged(room,previous){
    }
    if(room.undo?.pending===1&&previous.undo?.pending!==1)sound('room');
    if(room.undo?.pending===0&&previous.undo?.pending!==0)toast('已向对方申请悔牌。');
-   if(room.undo?.declined&&!previous.undo?.declined)toast(actor?'对方拒绝了申请。':'已拒绝申请，可继续出牌。');
+   if(room.undo?.declined&&!previous.undo?.declined)toast(g.last?.p===0?'对方拒绝了申请。':'已拒绝申请，可继续出牌。');
    roomStatus();return;
  }
  const updating=room.number===previous.number&&R.done(previous.game)&&R.done(next);
@@ -249,9 +284,13 @@ function roomChanged(room,previous){
    else if(updating&&room.requests[1])toast('对方邀请你再来一局');
  }
 }
+function drawSummary(room){
+ const draws=room.number-(R.done(room.game)?0:1)-room.wins[0]-room.wins[1];
+ return draws>0?'　·　平局 '+draws+' 场':'';
+}
 function matchStats(){
  const r=net.current;
- return '<div class="match-meta">第 '+r.number+' 局　·　累计胜场 '+r.wins.join(' ∶ ')+'</div>'+
+ return '<div class="match-meta">第 '+r.number+' 局　·　累计胜场 '+r.wins.join(' ∶ ')+drawSummary(r)+'</div>'+
    (r.requests.some(Boolean)?'<p class="rematch-note">'+(r.requests[0]?'已邀请对方，等待回应…':'对方邀请你再来一局')+'</p>':'');
 }
 function rematchButtons(){
@@ -263,7 +302,7 @@ function roomInfo(){
  const room=net.current;
  if(!room)return;
  const left=Math.max(0,Math.ceil((room.expires-net.serverTime())/3600000));
- const textLine='房间 '+net.format(room.code)+'　·　第 '+room.number+' 局';
+ const textLine='房间 '+net.format(room.code)+'　·　第 '+room.number+' 局'+drawSummary(room);
  openBox('联机房间','<div class="room-summary"><p>'+textLine+'</p><div class="spread"><strong>'+text(room.names[0])+'</strong><span class="gold">'+room.wins.join(' ∶ ')+'</span><strong>'+text(room.names[1])+'</strong></div>'+
   '<p id="room-peer"></p><p id="room-allowances"></p><p class="room-time">'+timerLabel(room.turnSeconds)+'　·　'+clockHelp(room.turnSeconds)+'</p><p>返回主菜单会保留席位。请用原浏览器重进，剩余约 '+left+' 小时。每次出牌都会延长保留时间。</p></div>'+
   '<div id="room-error" class="room-error" role="status"></div><div class="cluster end">'+
@@ -291,7 +330,7 @@ async function shareInvite(){
  const r=net.current;
  if(!r||r.game)return;
  try{
-   await navigator.share({title:'风港 · 好友联机',text:'来风港打一局商队牌吧！房间码 '+net.format(r.code),url:net.inviteUrl(r.code)});
+   await navigator.share({title:'商队牌 · 好友联机',text:'来打一局商队牌吧！房间码 '+net.format(r.code),url:net.inviteUrl(r.code)});
  }catch(e){
    if(e.name!=='AbortError'&&net.current===r)toast('暂时无法分享，请点「复制链接」发给朋友。');
  }
@@ -306,6 +345,7 @@ function roomAction(act){
  if(act==='host-room'){enterRoom('create');return}
  if(act==='join-room'){enterRoom('join');return}
  if(!net.current)return;
+ if(act==='ready')net.send('ready',{ready:!net.current.requests[0]});
  if(act==='ask-undo')requestUndo();
  if(act==='undo-yes'||act==='undo-no')answerUndo(act==='undo-yes');
  if(act==='room-info')roomInfo();

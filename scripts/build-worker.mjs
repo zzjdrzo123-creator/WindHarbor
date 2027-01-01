@@ -35,13 +35,13 @@ const encoded=Buffer.from(bundle).toString('base64');
 const {default:worker}=await import('data:text/javascript;base64,'+encoded);
 assert.equal(typeof worker.fetch,'function');
 for(const name of Object.keys(publicFiles)){
-  const response=await worker.fetch(new Request('https://windharbor.test/'+name),{});
+  const response=await worker.fetch(new Request('https://caravan.test/'+name),{});
   assert.equal(response.status,200);
   assert.ok(Buffer.from(await response.arrayBuffer()).equals(readFileSync(filename(name))),name+' differs after bundling');
 }
 // Exercise the optional streamed station without needing the recording
 // or credentials. Neither a file nor an upload endpoint is bundled.
-const stationPath='https://windharbor.test/assets/radio/station.m4a';
+const stationPath='https://caravan.test/assets/radio/station.m4a';
 const sample=Uint8Array.of(7,8,9,10);
 const store={
   head:async()=>({size:sample.length,httpEtag:'"test"'}),
@@ -53,8 +53,8 @@ const store={
 const env={BUCKET:store};
 assert.equal((await worker.fetch(new Request(stationPath),{})).status,404);
 assert.equal((await worker.fetch(new Request(stationPath,{method:'POST'}),env)).status,405);
-const home=await worker.fetch(new Request('https://windharbor.test/'),env);
-assert.match(await home.text(),/<meta name="windharbor-radio"/);
+const home=await worker.fetch(new Request('https://caravan.test/'),env);
+assert.match(await home.text(),/<meta name="caravan-radio"/);
 const interval=await worker.fetch(new Request(stationPath,{headers:{range:'bytes=1-2'}}),env);
 assert.equal(interval.status,206);
 assert.equal(interval.headers.get('Content-Range'),'bytes 1-2/4');

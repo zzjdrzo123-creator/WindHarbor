@@ -42,6 +42,18 @@ function table(t){
   return {browser,count};
 }
 
+async function confirmSeats(a,b){
+  await a.client.sync();
+  assert.equal(a.client.current.game,null);
+  assert.equal(b.client.current.game,null);
+  assert.equal(a.client.remaining(),null);
+  await a.client.send('ready',{ready:true});
+  await b.client.send('ready',{ready:true});
+  await a.client.sync();
+  assert.equal(a.client.current.number,1);
+  assert.equal(b.client.current.number,1);
+}
+
 test('建房响应丢失后重试只创建一个房间，邀请链接无凭据且兼容手输',async t=>{
   const {count,browser}=table(t);
   const a=browser();
@@ -72,6 +84,7 @@ test('加入请求未送达或回包丢失，原浏览器都能取回正确的�
     if(phase==='request')await b.client.enter('join',{code,...peer});
     else await b.client.enter('state',{code});
     assert.equal(b.client.current.seat,1);
+    await confirmSeats(a,b);
     assert.equal(b.client.current.game.step,0);
     const refresh=browser(b.storage);
     await refresh.client.enter('state',{code});
@@ -89,7 +102,7 @@ test('服务端已落牌但客户端掉线，自动接回同一步且不重复�
   await a.client.enter('create',own);
   const code=a.client.current.code;
   await b.client.enter('join',{code,...peer});
-  await a.client.sync();
+  await confirmSeats(a,b);
   const pair=[a,b],p=a.client.current.game.starter,actor=pair[p],other=pair[1-p];
   const move=R.moves(actor.client.current.game)[0];
   actor.lose('response');
@@ -120,7 +133,7 @@ test('双方时钟相差数小时，改本地时间或刷新仍按同一个截�
   assert.equal(a.client.remaining(),null);
   const code=a.client.current.code;
   await b.client.enter('join',{...peer,code});
-  await a.client.sync();
+  await confirmSeats(a,b);
   assert.equal(a.client.current.turnSeconds,30);
   assert.equal(b.client.current.deadline,a.client.current.deadline);
   assert.equal(a.client.remaining(),30000);
@@ -152,6 +165,7 @@ test('不限时局重连后没有截止时刻或自动行动',async t=>{
   await a.client.enter('create',{...own,turnSeconds:0});
   const code=a.client.current.code;
   await b.client.enter('join',{...peer,code});
+  await confirmSeats(a,b);
   const reload=browser(a.storage);
   await reload.client.enter('state',{code});
   assert.equal(reload.client.current.turnSeconds,0);

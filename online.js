@@ -2,8 +2,8 @@
 /* The invitation is public to its recipients. Only a 192-bit private
    credential kept in this browser can reconnect an occupied seat. */
 function makeRoomClient(events){
- const storageKey='windharbor.seats.v1';
- const fallback='https://windharbor.pri-chara.chatgpt.site/';
+ const storageKey='caravan.seats.v1';
+ const fallback='https://caravan.pri-chara.chatgpt.site/';
  const memory=new Map();
  const api='/api/room';
  let current=null,secret='',epoch=0,timer,busy=false,failures=0,polling=false;
@@ -57,7 +57,7 @@ function makeRoomClient(events){
    const sent=tick();
    const controller=new AbortController(),clock=setTimeout(()=>controller.abort(),11000);
    try{
-     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-Harbor-Seat':key},
+     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-Caravan-Seat':key},
        cache:'no-store',redirect:'error',body:JSON.stringify(body),signal:controller.signal});
      if(!r.headers.get('content-type')?.includes('application/json'))throw onlineError(501,'当前页面没有房间服务，请打开在线版。');
      const data=await r.json();
@@ -76,7 +76,7 @@ function makeRoomClient(events){
  function schedule(delay){
    clearTimeout(timer);
    if(!current||busy)return;
-   const waiting=!current.game||current.game.result||((current.game.starter+current.game.step)%2===1);
+   const waiting=!current.game||current.game.result||(current.game.turn??(current.game.starter+current.game.step)%2)===1;
    const idle=Date.now()-lastChange;
    // Slow idle rooms without delaying a submitted move. Visibility and
    // network recovery still trigger an immediate synchronization.

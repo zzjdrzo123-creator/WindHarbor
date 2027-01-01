@@ -10,7 +10,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      HARBOR_DOMAIN: ${HARBOR_DOMAIN:?Set HARBOR_DOMAIN to the DNS name of this host}
+      CARAVAN_DOMAIN: ${CARAVAN_DOMAIN:?Set CARAVAN_DOMAIN to the DNS name of this host}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - tls_data:/data

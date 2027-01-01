@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {R,id,move,table,random,scripted} from './support.mjs';
+import {R,id,move,table,random,scripted,finalRound} from './support.mjs';
 
 test('自组牌组按来源去重，满 30 张，至少能铺三路',()=>{
   const base=R.base();
@@ -172,17 +172,86 @@ test('小丑压 A 按牌面花色清除，保留其他花色底牌上的同花�
   assert.equal(R.apply(b,move(53,0,0,0))[0][0][0].faces.length,2);
 });
 
-test('空牌库不能再弃换，手牌能打则继续，正常胜负优先于无牌判负',()=>{
+test('双方各 30 张，末手重现 26/16/26 对 25/0/24，换先手不改胜负',()=>{
+  for(const starter of [0,1]){
+    const g=finalRound(R,starter);
+    assert.deepEqual(g.board.map(row=>row.map(R.sum)),[[26,16,26],[25,0,24]]);
+    assert.equal(g.step,60);
+    assert.deepEqual(R.count(g.hand),[0,0]);
+    assert.deepEqual(g.score,[2,0]);
+    assert.deepEqual(g.result,{winner:0,reason:'exhausted'});
+    assert.equal(R.project(g,1).result.winner,1);
+    assert.ok(R.sane(g));
+    assert.equal(finalRound(R,starter,'one').result.winner,0);
+    for(const variant of ['none','tie']){
+      const tie=finalRound(R,starter,variant);
+      assert.deepEqual(tie.result,{winner:null,reason:'exhausted'});
+      assert.equal(R.done(tie),true);
+      assert.equal(R.project(tie,1).result.winner,null);
+      assert.deepEqual(R.moves(tie),[]);
+    }
+  }
+});
+
+test('轮到无牌一方自动跳过，连打、存档、再读和投影均使用同一行动席位',()=>{
+  let g=finalRound(R,0,'long');
+  for(let n=0;n<2;n++){
+    assert.equal(g.result,null);
+    assert.equal(g.last.skipped,'empty');
+    assert.equal(g.step,60+n);
+    assert.equal(R.actor(g),1);
+    assert.equal(R.actor(R.project(g,1)),0);
+    assert.equal(R.actor(R.project(g,0)),1);
+    assert.equal(R.project(g,0).last.skipped,'empty');
+    assert.deepEqual(R.restore(R.save(g)),g);
+    const m=R.moves(g).find(m=>m.kind==='play');
+    assert.ok(m);
+    g=R.play(g,m);
+  }
+  assert.equal(g.history.length,62);
+  assert.deepEqual(g.result,{winner:0,reason:'exhausted'});
+  assert.ok(R.sane(g));
+});
+
+test('数字牌、J、Q、K 和小丑均可弃牌补一张，铺首牌时和空库时都不能弃',()=>{
+  const hand=[id(2),id(11),id(12),id(13),id(14)],board=table();
+  assert.deepEqual(R.legal(board,hand,0,true).filter(m=>m.kind==='discard').map(m=>m.id),hand);
+  assert.equal(R.legal(board,hand,0,false).some(m=>m.kind==='discard'),false);
+  assert.equal(R.legalOpen(board,hand,0).some(m=>m.kind==='discard'),false);
+});
+
+test('空库不能弃换，先判三路售出，双方都不能动才收局',()=>{
   const g={hand:[[4],[8]],draw:[[],[]],step:20,starter:0,history:[],result:null,board:table([[10]],[[8]])};
   assert.equal(R.moves(g).some(m=>m.kind==='discard'),false);
   const middle=R.play(g,move(4));
   assert.equal(middle.result,null);
   const end=R.play(middle,move(8,1));
-  assert.deepEqual(end.result,{winner:1,reason:'empty'});
+  assert.deepEqual(end.result,{winner:null,reason:'exhausted'});
   const win=R.play({...g,hand:[[id(6)],[]],board:table([[8,7],[10,9,6]],[[10],[9],[10,9,3]])},move(id(6)));
   assert.deepEqual(win.result,{winner:0,reason:'sold'});
   const stuck=R.play({...g,hand:[[id(11)],[id(11)]],board:table([[2]])},move(id(11),0,0,0));
-  assert.deepEqual(stuck.result,{winner:0,reason:'stuck'});
+  assert.deepEqual(stuck.result,{winner:null,reason:'exhausted'});
+});
+
+test('剩 J 没有目标自动跳过，数字牌重新上桌后立即恢复，能弃换或撤队不跳',()=>{
+  const g={deckSizes:[30,30],hand:[[id(11),id(8)],[id(11)]],draw:[[],[]],step:20,starter:0,history:[],result:null,board:table([[2]])};
+  const take=move(id(11),0,0,0);
+  const skip=R.play(g,take);
+  assert.equal(skip.last.skipped,'stuck');assert.equal(R.actor(skip),0);
+  assert.equal(skip.hand[1].length,1);
+  const resume=R.play(skip,move(id(8)));
+  assert.equal(resume.last.skipped,undefined);
+  assert.equal(R.actor(resume),1);
+  assert.equal(R.actor(R.project(resume,1)),0);
+  const answer=R.play(resume,move(id(11),0,0,0));
+  assert.equal(answer.result.reason,'exhausted');
+  const draw=R.play({...g,draw:[[],[id(3)]]},take);
+  assert.equal(R.actor(draw),1);assert.deepEqual(R.moves(draw).map(m=>m.kind),['discard']);
+  const clear=R.play({...g,hand:[g.hand[0],[id(8,1)]],board:table([[2]],[[8]])},take);
+  assert.equal(R.actor(clear),1);assert.ok(R.moves(clear).some(m=>m.kind==='clear'));
+  const blocked=table([],[[8],[8],[8]]);
+  assert.deepEqual(R.legal(blocked,[id(8,3)],1,false).map(m=>m.kind),['clear','clear','clear']);
+  assert.deepEqual(R.legal(blocked,[],1,false),[]);
 });
 
 test('存档通过合法牌序回放，拒绝旧版本、伪造行动、重复牌和越权选择',()=>{
@@ -229,17 +298,16 @@ test('投影隐藏弃牌、对方手牌与抽牌顺序，两边的行动坐标�
   assert.deepEqual(R.project(g,0),R.project(q,0));
 });
 
-test('余牌只展示本人的固定点数和花色计数，同花同点合并，任何洗牌顺序都给出同一结果',()=>{
+test('开局清单合并同点同花色，区分花色，隐藏牌副和顺序，不再下发余牌明细',()=>{
   const full=R.pool.map(c=>c.id);
   const g=R.fromOrders([full,R.base()]);
-  const count=R.stockCounts(g.draw[0]);
-  assert.equal(count.length,53);
-  assert.deepEqual(count,[...Array(8).fill(1),...Array(44).fill(2),4]);
-  assert.deepEqual(R.stockCounts([]),Array(53).fill(0));
+  assert.deepEqual(R.composition(full),[...Array(52).fill(2),4]);
+  assert.deepEqual(R.composition([...full].reverse()),R.composition(full));
+  assert.deepEqual(R.composition([0,54,1,52,53,106]).slice(0,4),[2,1,0,0]);
+  assert.deepEqual(R.composition([52,53,106,107]).at(-1),4);
   for(const t of [0,1]){
     const view=R.project(g,t);
-    assert.deepEqual(view.stockCounts,R.stockCounts(g.draw[t]));
-    assert.equal(view.stockCounts.reduce((a,b)=>a+b),view.draw[0].length);
+    assert.ok(!('stockCounts' in view));
     const other=structuredClone(g);
     other.draw[t].reverse();
     other.draw[1-t]=other.draw[1-t].map(id=>(id+6)%108);
@@ -247,13 +315,12 @@ test('余牌只展示本人的固定点数和花色计数，同花同点合并�
   }
   let next=g;
   for(let i=0;i<6;i++)next=R.play(next,R.moves(next)[0]);
-  assert.deepEqual(R.project(next,0).stockCounts,count);
   const discard=R.moves(next).find(m=>m.kind==='discard');
   const after=R.play(next,discard);
-  count[8]--;
-  assert.deepEqual(R.project(after,0).stockCounts,count);
-  assert.deepEqual(R.project(next,1).stockCounts,R.project(after,1).stockCounts);
-  assert.deepEqual(R.stockCounts(g.draw[0]),R.project(g,0).stockCounts);
+  for(const t of [0,1]){
+    assert.deepEqual(R.composition(after.decks[t]),R.composition(g.decks[t]));
+    assert.ok(!('stockCounts' in R.project(after,t)));
+  }
 });
 
 test('牌组码跨设备保留每一副的选择，拒绝误输、残缺或无法开局的牌组',()=>{
@@ -261,13 +328,14 @@ test('牌组码跨设备保留每一副的选择，拒绝误输、残缺或无�
   const custom=[...R.base().slice(3),53,54,107];
   for(const deck of [R.base(),full,custom,full.slice(54),full.filter(id=>id%2)]){
     const code=R.deckCode([...deck].reverse());
-    assert.match(code,/^WH1-([0-9A-F]{9}-){3}[0-9A-F]{2}$/);
+    assert.deepEqual(R.readDeckCode(code.replace('CV1-', 'WH1-')),deck.slice().sort((a,b)=>a-b));
+    assert.match(code,/^CV1-([0-9A-F]{9}-){3}[0-9A-F]{2}$/);
     assert.deepEqual(R.readDeckCode(code),deck);
     assert.deepEqual(R.readDeckCode('  '+code.toLowerCase().replaceAll('-',' ')+'\n'),deck);
     assert.equal(R.readDeckCode(code.slice(1)),null);
     assert.equal(R.readDeckCode(code.slice(0,4)+(code[4]==='F'?'0':'F')+code.slice(5)),null);
   }
   assert.equal(R.deckCode([1,2]),'');
-  for(const bad of [undefined,42,'','WH1-'+'0'.repeat(29),'WH2'+R.deckCode(full).slice(3),'https://example.org/#room=ABCDE-ABCDE'])
+  for(const bad of [undefined,42,'','CV1-'+'0'.repeat(29),'WH2'+R.deckCode(full).slice(3),'https://example.org/#room=ABCDE-ABCDE'])
     assert.equal(R.readDeckCode(bad),null);
 });

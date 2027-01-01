@@ -1,20 +1,18 @@
 'use strict';
 const R=makeRules(), AI=makeBot(R), A=makeArt();
 const {icon,use,front,back}=A;
-const SFX=makeTableAudio(),FX=makeHarborEffects(R);
-const RADIO=makeHarborRadio(SFX,refreshRadio,refreshPosition);
+const SFX=makeTableAudio(),FX=makeCaravanEffects(R);
+const RADIO=makeCaravanRadio(SFX,refreshRadio,refreshPosition);
 const $=id=>document.getElementById(id), one=(q,n=document)=>n.querySelector(q), all=(q,n=document)=>[...n.querySelectorAll(q)];
-const ui=$('root'),panel=$('overlay'), levels=['简单','普通','困难'], names=['水手','船长','领航员'];
+const ui=$('root'),panel=$('overlay'), levels=['简单','普通','困难','终极困难'], names=['旅人','枪手','牌王','庄家'];
 const text=x=>String(x).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const by=(a,b)=>R.pool[a].r-R.pool[b].r||R.pool[a].s-R.pool[b].s||a-b;
 const arr=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('');
 const icoBtn=(id,label,s)=>'<button class="round" data-do="'+id+'" title="'+label+'" aria-label="'+label+'">'+icon(s)+'</button>';
 const btn=(id,label,s='',cls='')=>'<button class="btn '+cls+'" data-do="'+id+'">'+(s?icon(s):'')+label+'</button>';
 const mini=(label,content)=>'<div><small>'+label+'</small><strong>'+content+'</strong></div>';
-const divider='<div class="fleur"><i></i></div>';
 const emptyCard=(alt=false,cls='')=>'<span class="card '+cls+'">'+back(alt)+'</span>';
 const frontCard=id=>'<span class="card">'+front(R.pool[id])+'</span>';
-const edge='<div class="frame" aria-hidden="true">'+arr(4,()=>'<svg viewBox="0 0 70 70" class="orn" stroke="currentColor" fill="none"><path d="M1 60V1H60M6 42V19L19 6H42M6 12L12 6M1 27L12 16L17 16L17 12L27 1"/><path d="M1 1H9L1 9Z M0 53L3 56L0 60L-3 56ZM53 0L56 3L60 0L56 -3Z" fill="currentColor"/></svg>')+'</div>';
 $('vector-library').innerHTML=A.defsHtml;
 one('.sparkles').innerHTML=arr(40,()=>'<i style="--time:'+(6+Math.random()*8)+'s;--delay:-'+Math.random()*15+'s;--size:'+(1+Math.random()*2)+'px;left:'+Math.random()*99+'%;top:'+(6+Math.random()*99)+'%"></i>');
 let persist=true;
@@ -27,20 +25,20 @@ function store(id,value){
  }
 }
 function loadProfile(){
- const old=read('windDeck'),legacy=R.checkDeck(old)?R.base():old;
- const p=read('windharbor.prefs.v2')||{};
+ const old=read('caravanDeck'),legacy=R.checkDeck(old)?R.base():old;
+ const p=read('caravan.prefs.v2')||{};
  const a=Array.isArray(p.slots)?p.slots.slice(0,4):[];
  let slots=Array.from({length:4},(_,i)=>a[i]&&!R.checkDeck(a[i].cards)?{label:String(a[i].label||'牌组 '+(i+1)).slice(0,14),cards:a[i].cards}:
   {label:i?'牌组 '+(i+1):'常用牌组',cards:i?null:legacy});
  let active=Number.isInteger(p.active)&&slots[p.active]?.cards?p.active:0;
- let level=p.level??read('windLevel',1);
- return {active,slots,level:[0,1,2].includes(level)?level:1,
+ let level=p.level??read('caravanLevel',1);
+ return {active,slots,level:[0,1,2,3].includes(level)?level:1,
    muted:!!p.muted,music:p.music==null?p.sound!==false:!!p.music,
    musicVolume:Number.isFinite(p.musicVolume)?Math.min(100,Math.max(0,p.musicVolume)):32,
-   sound:p.sound!==false,night:p.night!==false,volume:Number.isFinite(p.volume)?Math.min(100,Math.max(0,p.volume)):68,
+   sound:p.sound!==false,night:p.night===true,volume:Number.isFinite(p.volume)?Math.min(100,Math.max(0,p.volume)):68,
    fast:!!p.fast,motion:p.motion??!matchMedia('(prefers-reduced-motion: reduce)').matches};
 }
-let pref=loadProfile(),g=R.restore(read('windharbor.game.v3'));
+let pref=loadProfile(),g=R.restore(read('caravan.game.v3'));
 let page='home',pick=null,choices=[],resumePanel=null,toastTimer,session=0,job=0,draft=null;
 function setMotion(){
  document.body.classList.toggle('still',!pref.motion);
@@ -51,8 +49,8 @@ function setMotion(){
  RADIO.configure(pref.music&&!pref.muted,pref.musicVolume);
  document.documentElement.style.setProperty('--speed',pref.motion?'.18s':'0ms');
 }
-function savePref(){store('windharbor.prefs.v2',pref);setMotion()}
-function saveMatch(){if(!net.current)store('windharbor.game.v3',g?R.save(g):null)}
+function savePref(){store('caravan.prefs.v2',pref);setMotion()}
+function saveMatch(){if(!net.current)store('caravan.game.v3',g?R.save(g):null)}
 function toast(s){
  clearTimeout(toastTimer);$('notice').textContent=s;$('notice').classList.add('visible');
  toastTimer=setTimeout(()=>$('notice').classList.remove('visible'),2900);
@@ -91,14 +89,14 @@ function confirmBox(title,description,label,action){
  confirmAction=action;
  openBox(title,'<p class="message">'+description+'</p><div class="cluster end">'+btn('dismiss','取消')+btn('accept',label,'','primary')+'</div>',{kind:'narrow'});
 }
-function themeBtn(){return icoBtn('theme',pref.night?'切换到日落海港':'切换到午夜牌厅',pref.night?'sun':'moon')}
+function themeBtn(){return icoBtn('theme',pref.night?'切换到莫哈维落日':'切换到霓虹夜景',pref.night?'sun':'moon')}
 function soundBtn(){
  const off=pref.muted||(!pref.sound&&!pref.music);
  return icoBtn('volume',off?'恢复声音':'全部静音',off?'mute':'sound');
 }
 function radioBtn(){
- return '<button class="radio-dial" data-do="radio" aria-label="风港电台，背景音乐设置" title="风港电台">'+
-   '<span aria-hidden="true">'+arr(5,()=>'<i></i>')+'</span><b>'+text(RADIO.playing?RADIO.track.name:'风港电台')+'</b></button>';
+ return '<button class="radio-dial" data-do="radio" aria-label="公路电台，背景音乐设置" title="公路电台">'+
+   '<span aria-hidden="true">'+arr(5,()=>'<i></i>')+'</span><b>'+text(RADIO.playing?RADIO.track.name:'公路电台')+'</b></button>';
 }
 function toggle(field,label,desc=''){
  return '<button class="setting spread" role="switch" aria-checked="'+pref[field]+'" data-toggle="'+field+'"><span><b>'+label+'</b>'+
@@ -146,7 +144,7 @@ function radioContent(){
 function refreshRadio(){
  document.body.classList.toggle('broadcasting',RADIO.playing);
  const title=one('.radio-dial b');
- if(title)title.textContent=RADIO.playing?RADIO.track.name:'风港电台';
+ if(title)title.textContent=RADIO.playing?RADIO.track.name:'公路电台';
  if(!$('song-name'))return;
  const track=RADIO.track;
  $('song-name').textContent=track.title;
@@ -156,13 +154,13 @@ function refreshRadio(){
 }
 function settingsContent(){
  return radioContent()+toggle('sound','操作音效','洗牌、落牌、特殊牌和倒数提醒')+levelField(false)+
-   toggle('night','午夜牌厅',pref.night?'夜港灯塔与翡翠绒面，关闭切回日落海港':'当前为日落海港，开启切换到夜间')+
+   toggle('night','霓虹夜景',pref.night?'月光下的公路和霓虹招牌。关闭后切回落日。':'当前为莫哈维落日。开启后切换到夜景。')+
    toggle('motion','动态效果','界面过渡和出牌动画')+
    toggle('fast','快速对局','缩短电脑出牌前的等待')+
    '<div class="cluster end">'+btn('full',document.fullscreenElement?'退出全屏':'进入全屏','full')+btn('dismiss','完成','check','primary')+'</div>';
 }
 function radioSettings(){
- openBox('风港电台','<div id="radio-controls">'+radioContent()+'</div><div class="cluster end">'+btn('dismiss','完成','check','primary')+'</div>',{kind:'narrow radio-only'});
+ openBox('公路电台','<div id="radio-controls">'+radioContent()+'</div><div class="cluster end">'+btn('dismiss','完成','check','primary')+'</div>',{kind:'narrow radio-only'});
  refreshRadio();
 }
 function settings(){
@@ -228,40 +226,59 @@ function menu(){
  navigate('home');
  let resume=g&&!R.over(g),d=pref.slots[pref.active];
  const recent=net.getSeats()[0];
- ui.innerHTML='<main class="foyer">'+edge+
+ ui.innerHTML='<main class="foyer">'+
  '<div class="home-tools cluster">'+radioBtn()+themeBtn()+soundBtn()+icoBtn('full','切换全屏','full')+icoBtn('settings','设置','gear')+'</div>'+
- '<section class="home-stack stack"><div class="wordmark"><span class="crest-deco"></span>'+use('compass','crest')+'<h1 class="engraved">风港</h1><div class="english">WIND HARBOR</div>'+divider+'</div>'+
- '<button data-do="multiplayer" class="btn primary launch">好友联机</button>'+
- '<button class="btn practice" data-do="'+(resume?'resume':'practice')+'">'+icon('helm')+(resume?'继续单机':'单人练习')+'<small>'+levels[resume?g.level:pref.level]+'</small></button>'+
+ '<section class="home-stack stack"><h1 class="wordmark"><img src="assets/marquee.webp" width="1536" height="1024" fetchpriority="high" alt="商队牌"></h1>'+
+ '<button data-do="multiplayer" class="btn primary launch">'+icon('players')+'好友联机'+icon('arrow')+'</button>'+
+ '<button class="btn practice" data-do="'+(resume?'resume':'practice')+'">'+icon('badge')+(resume?'继续单机':'单人练习')+'<small>'+levels[resume?g.level:pref.level]+'</small></button>'+
  '<div class="small-actions">'+btn('library','我的牌组','decks')+btn('rules','规则手册','book')+'</div>'+
  '<div class="flex home-info">'+(recent?'<button class="bare" data-do="resume-room">'+icon('players',17)+' 返回房间 '+net.format(recent.code)+'</button>':
  resume?'<span>单机已走 '+g.step+' 步</span>':'<button class="bare" data-do="library">'+text(d.label)+'　'+d.cards.length+' 张</button>')+
  (resume?'<i class="dotsep"></i><button class="bare" data-do="practice">单机新局</button>':'')+'</div></section>'+
- '<button data-do="library" aria-label="查看牌组" class="card-fan">'+emptyCard()+frontCard(41)+frontCard(48)+frontCard(3)+'</button>'+
- '<div class="app-tag">W H　 /　 0 4</div></main>';
+ '</main>';
 }
+function practiceDeck(level){return level===3?AI.championDeck():R.base()}
 function practice(){
- const tabs=arr(3,i=>'<button data-level="'+i+'" class="tab '+(i===pref.level?'active':'')+'" aria-pressed="'+(i===pref.level)+'">'+levels[i]+'</button>');
+ const tabs=arr(levels.length,i=>'<button data-level="'+i+'" class="tab '+(i===pref.level?'active':'')+'" aria-pressed="'+(i===pref.level)+'">'+levels[i]+'</button>');
  const deck=pref.slots[pref.active];
- openBox('单人练习','<div class="spread practice-deck">'+icon('decks')+'<strong>'+text(deck.label)+'</strong><small>'+deck.cards.length+' 张</small></div>'+
+ openBox('单人练习','<div class="spread practice-deck">'+icon('decks')+'<strong>'+text(deck.label)+'</strong><small>'+deck.cards.length+' 张</small>'+
+  '<button class="bare" data-do="change-practice">换牌组</button></div>'+
   '<div class="level-title">对手难度</div><div class="levels" aria-label="难度">'+tabs+'</div>'+
-  '<p class="practice-tip" id="practice-tip">'+tips[pref.level]+'</p><div class="cluster end">'+btn('dismiss','取消')+btn('new','开始对局','helm','primary')+'</div>',{kind:'narrow'});
+  '<p class="practice-tip" id="practice-tip" aria-live="polite">'+tips[pref.level]+'</p>'+
+  '<div class="cluster end">'+btn('lineups','双方牌组','decks')+btn('new','开始对局','badge','primary')+'</div>',{kind:'narrow practice-setup'});
 }
-const tips=['水手会尝试不同打法，适合熟悉牌效。','船长会争取高分，也会用特殊牌打乱你的计划。','领航员会估算未知牌，预判你下一步可能的反击。'];
+const tips=['旅人用标准牌组，常在几种走法之间随机挑选，适合熟悉牌效。','枪手用标准牌组，优先争取高分，也会用特殊牌打乱你的计划。','牌王用标准牌组，根据已经亮过的牌，推演你的反击和自己的下一步。','庄家用专门搭配的 30 张牌，擅长拆队、封路和残局推演。双方暗牌和抽牌顺序都保密。'];
 function difficulty(n){
+ if(!Number.isInteger(n)||!levels[n])return;
  pref.level=n;savePref();
  all('[data-level]').forEach(b=>{
   let yes=Number(b.dataset.level)===n;b.classList.toggle('active',yes);b.setAttribute('aria-pressed',yes);
  });
  if($('practice-tip'))$('practice-tip').textContent=tips[n];
 }
+// The reminder is about the selected cards, not the slot name. It runs only
+// on fresh starts, never when recovering an existing game or seat.
+let defaultChoice=null;
+function defaultPrompt(index,proceed,back){
+ const cards=pref.slots[index]?.cards;
+ if(!cards||R.deckCode(cards)!==R.deckCode(R.base()))return false;
+ openBox('要先组一套牌吗？','<p class="message">你还没有选用自组牌组，当前用的是默认的 30 张牌。现在去组牌，还是直接用默认牌组开局？</p>'+
+  '<div class="cluster end">'+btn('use-default','用默认牌组')+btn('build-first','现在组牌','decks','primary')+'</div>',{kind:'narrow deck-reminder',dismiss:()=>{defaultChoice=null;back(false)}});
+ defaultChoice={index,proceed,back};
+ return true;
+}
 function start(){
- if(g&&!R.over(g)){
-   confirmBox('开始新对局？','当前存档将被替换。新局使用'+levels[pref.level]+'难度和「'+text(pref.slots[pref.active].label)+'」。','开始新局',newGame);
- }else newGame();
+ const proceed=()=>{
+   if(g&&!R.over(g)){
+     confirmBox('开始新对局？','当前存档将被替换。新局使用'+levels[pref.level]+'难度和「'+text(pref.slots[pref.active].label)+'」。','开始新局',newGame);
+   }else newGame();
+ };
+ if(panel.classList.contains('practice-setup')&&defaultPrompt(pref.active,proceed,practice))return;
+ proceed();
 }
 function newGame(){
- g=R.create(pref.slots[pref.active].cards,pref.level,Math.random,R.base(),g?.result?(1-g.starter):0);saveMatch();enterGame(true);
+ g=R.create(pref.slots[pref.active].cards,pref.level,Math.random,practiceDeck(pref.level),g?.result?(1-g.starter):0);
+ saveMatch();enterGame(true);
 }
 function enterGame(fresh=false){
  navigate('game');table(fresh);
@@ -278,20 +295,27 @@ function rules(){
  ];
  const label=(a,b)=>'<div class="manual-section"><h3>'+a+'</h3><p>'+b+'</p></div>';
  const body='<div class="sample-line rule-glance">每路争取 21～26 点　·　三路都有归属时，拿下至少两路获胜</div><div class="book-grid"><section>'+
-   label('哪一方赢？','只比较同一列。只有一边在范围内，这一边领先。两边都在范围内，点数高的领先。<b>双方都不合格或同分，这一路仍待定。</b> 即使你已领先两路，也要等第三路分出胜负。')+
+   label('哪一方赢？','只比较同一列。只有一边在范围内，这一边领先。两边都在范围内，点数高的领先。<b>双方都不合格或同分，这一路仍待定。</b> 一般要等三路都有归属。双方都无法行动时，按下方耗牌规则结算。')+
    label('从哪里开始？','从两副牌里选至少 30 张，其中至少 3 张 A～10。双方各抽 8 张，轮流给自己的三路各放一张数字牌。不弃、不补，铺完各剩 5 张。数字牌不足三张的起手会自动重发。')+
-   label('轮到我能做什么？','每次选一个动作。出一张补一张，弃一张补一张，或撤掉自己一整队且不补牌。空队可以重建。牌库空后不能补牌或弃换。轮到你时手牌耗尽或没有合法行动则输。')+
-   label('好友联机如何计时？','房主可选每步 30、60、90 秒或不限时。两人入座后开始计时。每人每局有两次加时，归零自动续一整轮，可连用。用完再超时只代打当步，不判负。查看余牌、申请悔牌都不停表。')+
-   label('联机可以悔牌吗？','对方行动前可申请撤回自己最后一步。对方同意后才生效，每局双方合计一次。若已补牌，把补到的牌放回余牌重新洗。已用加时不退，已结束的牌局不能撤回。')+
+   label('轮到我能做什么？','出一张补一张，或弃一张补一张，也可撤掉自己一整队且不补牌。铺完首牌后，<b>所有牌都能弃，包括 J、Q、K 和小丑。</b>牌库空了不能弃换，但手牌仍能打。')+
+   label('什么时候会跳过？','手牌用完就自动跳过。还有手牌时，要出牌、弃换、撤队都做不到才会跳过。比如只剩一张 J，牌库空、桌上也没数字牌。对方一旦放下数字牌，J 又能打，你就能继续。跳过不扣加时。')+
+   label('双方都走不了怎么算？','三路都有归属时照常结算。若仍有待定路线，双方都无法行动时按已拿下的路数结算，领先方赢，同分为平局。未分出的路线不计分。')+
+   label('好友联机如何计时？','房主可选每步 30、60、90 秒或不限时。双方确认准备、发牌后才开始计时。每人每局有两次加时，归零自动续一整轮，可连用。用完再超时只代打当步，不判负。查看双方牌组、申请悔牌都不停表。')+
+   label('联机可以悔牌吗？','对方行动前可申请撤回自己最后一步。对方同意后才生效，每局双方合计一次。若已补牌，把补到的牌放回牌库重新洗。已用加时不退，已结束的牌局不能撤回。')+
    label('怎样接牌？','第二张定升降，可以跳点。同花能逆向，<b>不能紧接同点牌</b>。如 ♣8、♠6、♥4 之后，可以接任意花色的 1～3，或用 ♥9 转为递增。')+
    label('如何破平手？','你领先两路，第三路双方都是 22。此时撤掉自己的第三路，对方拿下这一路，你就以 2∶1 获胜。')+
    '</section><section><h3>牌面速查</h3><p>特殊牌能挂到双方的数字牌上。每张最多挂三张，挂满后连 J 也不能直接使用。</p>'+
    effects.map(([id,a,b])=>'<div class="effect">'+frontCard(id)+'<div><strong>'+a+'</strong><p>'+b+'</p></div></div>').join('')+
-   '<div class="sample-line">♠10　＋　♥9　＋　♣7　＝　26 点</div><p>先选手牌，再点亮框，也可以拖牌。数字键 1–8 选牌，Esc 取消。点分数查看商队，点左下「余牌」查看自己还没抽到的牌。</p></section></div>';
+   '<div class="sample-line">♠10　＋　♥9　＋　♣7　＝　26 点</div><p>先选手牌，再点亮框，也可以拖牌。数字键 1–8 选牌，Esc 取消。点分数查看商队，点左下「双方牌组」对照开局清单。双方确认准备后才发牌，清单全局不变。</p></section></div>';
  openBox('规则手册',body,{kind:'book'});
 }
+function skipText(a){
+ if(!a?.skipped)return '';
+ return (a.p?'我方':'对方')+(a.skipped==='empty'?'无手牌':'无合法行动')+'，自动跳过';
+}
 function logText(a){
- return R.who(a.p)+(a.automatic?'（超时代打）':'')+a.detail+(a.kind==='discard'&&!a.p&&a.id!=null?' · '+R.title(R.pool[a.id]):'');
+ return R.who(a.p)+(a.automatic?'（超时代打）':'')+a.detail+
+   (a.kind==='discard'&&!a.p&&a.id!=null?' · '+R.title(R.pool[a.id]):'')+(a.skipped?'。'+skipText(a):'');
 }
 function journal(){
  const body=g.history.length?[...g.history].reverse().map(x=>{
@@ -441,14 +465,15 @@ function routeChoice(m,from){
  }else perform(m,from);
 }
 function prompt(){
- if(R.done(g))return g.result.winner?'对方获胜。可以查看整局记录。':'你赢了！可以查看整局记录。';
+ if(R.done(g))return resultHeading(g.result.winner)+'　可查看对局记录。';
  if(net.current&&net.offline)return '网络中断，正在重连。请保留页面。';
  if(net.current&&net.busy)return '正在确认行动…';
+ if(g.last?.skipped&&pick===null)return skipText(g.last)+'。'+(R.actor(g)?'对方继续出牌。':'请继续出牌。');
  if(R.actor(g))return g.last?'等待对手出牌。':'对手先铺首牌。';
  if(pick===null){
    if(R.opening(g))return '用 A～10 铺满自己的三路，铺牌期不补牌。';
    if(g.step===6)return '首牌已齐。选牌后可接牌或弃牌，也可以整队撤掉。';
-   if(!g.draw[0].length)return '牌库已空，打出手牌或撤队。';
+   if(!g.draw[0].length)return '牌库已空，不能弃换。请出牌或撤队。';
    if(g.last?.p===1&&matchMedia('(max-width:1100px)').matches)return logText(g.last);
    if(g.score[0]===2&&g.score[1]===0)return '你领先两路，只差最后一路分出归属。';
    return '选手牌看落点，点分数查看明细。三路都有归属即结算。';
@@ -456,7 +481,7 @@ function prompt(){
  if(pick===-1)return '选择要撤掉的己方队伍。撤队不补牌。';
  const c=R.pool[pick];
  if(R.opening(g))return R.number(pick)?R.title(c)+'　选择自己的空位，不补牌。':'铺牌期只能打 A～10。';
- if(!choices.some(m=>m.id===pick&&m.i>=0))return R.title(c)+' 没有合法落点。'+(g.draw[0].length?'可以另选一张或弃牌。':'请另选行动。');
+ if(!choices.some(m=>m.id===pick&&m.i>=0))return R.title(c)+' 没有合法落点。'+(g.draw[0].length?'可以另选一张或弃牌。':'空库不能弃换，可另选或撤队。');
  const detail={11:'移除目标及全部附牌',12:'反转队尾方向，改用'+R.suitNames[c.s],13:'让所选牌的计分翻倍',14:'选 A 清同花，选 2～10 清同点。双方都会受影响'};
  return R.title(c)+'　'+(R.number(pick)?'亮框内 → 表示打出后的点数。':detail[c.r]+'。');
 }
@@ -498,7 +523,7 @@ function lane(t,i,highlight){
    (l?'<span class="direction" title="'+R.suitNames[l.s]+R.dirs[l.d+1]+'">'+use('suit'+l.s,l.s%2?'red':'')+['↓','↕','↑'][l.d+1]+'</span>':'')+
    '</'+tag+'><div class="lane-cards '+(a.length>5?'crowded ':'')+(targeting?'targeting':'')+'" style="--cols:'+(a.length===2||a.length===4?2:3)+';--gaps:'+Math.max(1,a.length-1)+'">';
  if(!l){
-   html+='<div class="empty-place">'+(target?icon('plus',32):use('compass','mark'))+
+   html+='<div class="empty-place">'+(target?icon('plus',32):use('chip','mark'))+
      '<span class="hint-label">'+(target?'放到这里':opening?(t?'等待首牌':'首牌 A–10'):'空位')+'</span></div>';
  }
  html+=a.map((v,k)=>{
@@ -516,7 +541,7 @@ function lane(t,i,highlight){
 function ribbon(i){
  const w=R.leader(g.board,i);
  const tied=w<0&&R.weight(R.sum(g.board[0][i]));
- return '<div class="ribbon '+(w<0?'unsold':w?'theirs':'ours')+'">'+use('port'+i,'route-icon')+'<h3>'+R.ports[i]+'</h3><i class="ribbon-rule"></i><span class="range">21 – 26</span>'+
+ return '<div class="ribbon '+(w<0?'unsold':w?'theirs':'ours')+'">'+use('trail'+i,'route-icon')+'<h3>'+R.ports[i]+'</h3><i class="ribbon-rule"></i><span class="range">21 – 26</span>'+
   '<span class="win-sign '+(w<0?'muted':w?'coral':'mint')+'">'+(w<0?tied?'平手':'待定':w?'对方':'我方')+'</span></div>';
 }
 function table(fresh=false,highlight=false){
@@ -524,7 +549,7 @@ function table(fresh=false,highlight=false){
  choices=your?R.moves(g):[];
  const canDiscard=choices.some(m=>m.kind==='discard'&&m.id===pick);
  const canClear=choices.some(m=>m.kind==='clear');
- const phase=done?'本局结束':ai?(net.current?'等对方出牌':'对手思考中'):'轮到你了';
+ const phase=done?'本局结束':g.last?.skipped?(ai?'对方连打':'你继续出牌'):ai?(net.current?'等对方出牌':'对手思考中'):'轮到你了';
  const hint=opening?'铺首牌 '+g.board[0].filter(a=>a.length).length+' / 3':'第 '+(g.step-5-(done?1:0))+' 步';
  const board=R.ports.map((_,i)=>'<section class="column">'+lane(1,i,highlight)+ribbon(i)+lane(0,i,highlight)+'</section>').join('');
  const hand=g.hand[0].map((id,j)=>{
@@ -536,82 +561,98 @@ function table(fresh=false,highlight=false){
  }).join('');
  const last=g.last?logText(g.last):'双方各抽 8 张，先铺三路';
  const pending=3-g.score[0]-g.score[1];
+ const consecutive=net.current&&your&&g.last?.skipped&&pick===null;
+ const discard=opening?'<span class="opening-note">首牌 A～10</span>':
+   consecutive?undoButton():
+   '<button data-do="discard" class="btn" '+(canDiscard?'':'disabled ')+
+   'title="'+(!g.draw[0].length?'牌库已空，不能弃牌补牌':'选中任意一张手牌，弃掉后补一张')+'">'+
+   (g.draw[0].length?icon('bin')+'弃牌':'空库禁弃')+'</button>';
  const peg=arr(3,i=>'<i class="led-'+(R.leader(g.board,i)+1)+'"></i>');
  const tools=icoBtn('journal','对局记录','log')+icoBtn('rules','规则手册','book')+soundBtn()+icoBtn('settings','设置','gear')+(net.current?icoBtn('room-info','房间与退出','players'):icoBtn('home','保存并返回主菜单','home'));
  const opponent=net.current?text(net.current.names[1]):levels[g.level]+' · '+names[g.level];
  const peer=net.current?'<span id="net-badge" class="net-badge"></span>':'';
- ui.innerHTML='<main class="room"><header class="nav"><div class="player-tag"><div class="profile-icon">'+use('compass')+'</div><div><h3>'+peer+opponent+'</h3><small>手牌 '+g.hand[1].length+'　牌库 '+g.draw[1].length+'</small></div><div class="backrow">'+arr(g.hand[1].length,()=>emptyCard(true))+'</div></div>'+
+ ui.innerHTML='<main class="room"><header class="nav"><div class="player-tag"><div class="profile-icon">'+use('chip')+'</div><div><h3>'+peer+opponent+'</h3><small>手牌 '+g.hand[1].length+'　牌库 '+g.draw[1].length+'</small></div><div class="backrow">'+arr(g.hand[1].length,()=>emptyCard(true))+'</div></div>'+
    '<div class="scorehead"><div class="score-container">我方 <b>'+g.score[0]+'</b></div><div class="midmark"><strong>'+(done?'已结束':'待定 '+pending+' 路')+'</strong><div class="pegrow">'+peg+'</div></div><div class="score-container right"><b>'+g.score[1]+'</b> 对方</div></div>'+
    '<div class="nav-tools cluster">'+tools+'</div></header>'+
-   '<section class="mat">'+use('compass','watermark')+board+'</section>'+
+   '<section class="mat">'+use('chip','watermark')+board+'</section>'+
    '<div class="announcement'+(net.current?.deadline?' timed':'')+'"><span class="phase-tag '+(ai?'thinking':'')+'">'+clockMarkup()+'<i class="glow"></i>'+phase+'<b>'+hint+'</b></span>'+undoPanel()+'<div id="guidance" aria-live="polite">'+prompt()+'</div><button data-do="journal" title="'+text(last)+'" class="last-action">'+icon('log',16)+text(last)+'</button></div>'+
-   '<div class="deck-rail"><button class="draw-zone" data-do="stock" title="查看余牌" aria-label="查看余牌，还剩 '+g.draw[0].length+' 张">'+emptyCard()+
-   '<span class="stock-action"><small>余牌 <span class="num">'+g.draw[0].length+'</span>'+icon('arrow',15)+'</small><span class="stock"><span style="width:'+(100*g.draw[0].length/g.deckSizes[0])+'%"></span></span></span></button>'+
+   '<div class="deck-rail"><button class="draw-zone" data-do="lineups" title="查看双方的开局牌组" aria-label="双方牌组，我方牌库还有 '+g.draw[0].length+' 张">'+emptyCard()+
+   '<span class="pack-action"><small>双方牌组'+icon('arrow',15)+'</small><span class="pack-left">牌库 '+g.draw[0].length+' 张</span></span></button>'+
    '<div class="hand">'+(hand||'<span class="emptyhand">手牌已用完</span>')+'</div><div class="rail-actions">'+
    (done?btn('result','查看结果','log','primary')+btn('home','主菜单','home'):
     (net.current&&ai&&g.last?.p===0)?undoButton():
-    (opening?'<span class="opening-note">首牌 A～10</span>':'<button data-do="discard" class="btn" '+(canDiscard?'':'disabled')+'>'+icon('bin')+'弃牌</button>')+
+    (ai&&g.last?.skipped)?'<span class="opening-note">已自动跳过</span>':discard+
     (pick!==null?btn('unpick','取消','close'):'<button data-do="clear" class="btn" '+(canClear?'':'disabled')+'>'+icon('redo')+'撤队</button>'))+'</div></div></main>';
- if(panel.open&&panel.classList.contains('stock-view'))$('stock-body').innerHTML=stockContent();
+
  if(net.current)roomStatus();
  if(fresh)sound('shuffle');
 }
-// Inspecting the unordered stock neither peeks at the next card nor takes a turn.
-function stockContent(){
- const counts=net.current?g.stockCounts:R.stockCounts(g.draw[0]);
- const total=g.draw[0].length;
- if(!counts||counts.reduce((a,b)=>a+b,0)!==total)
-   return '<p class="message">暂时无法读取余牌，请重新连接。</p>';
- if(!total)return '<div class="stock-empty">'+icon('decks',38)+'<h3>牌库已空</h3><small>打出手牌或撤队，不能再补牌。</small></div>';
+// The two lists are immutable from the moment the seats are locked. Use
+// opening compositions exclusively, never a draw pile or a play history.
+function lineupTable(pair){
+ if(!pair?.every(c=>c?.length===53)||pair.length!==2)return '<p>正在获取开局牌组…</p>';
+ const header=pair.map((a,i)=>'<th scope="col">'+(i?'对方':'我方')+' · '+a.reduce((n,x)=>n+x,0)+' 张</th>').join('');
  const rows=[];
- for(let rank=1;rank<=14;rank++){
-   const joker=rank===14,offset=(rank-1)*4;
-   const nums=counts.slice(offset,offset+(joker?1:4));
-   const n=nums.reduce((a,b)=>a+b,0);
-   if(!n)continue;
-   const label=joker?'小丑':R.titles[rank];
-   const suits=nums.map((v,i)=>v?
-     '<span class="stock-pip'+(joker?' joker':i%2?' red':'')+'" data-bin="'+(offset+i)+'" data-copies="'+v+
-     '" aria-label="'+(joker?'小丑':R.suitNames[i]+label)+' '+v+' 张">'+(joker?'★':R.suits[i])+
-     (v>1?'<em>×'+v+'</em>':'')+'</span>':'<span aria-hidden="true"></span>').join('');
-   rows.push('<li><b class="'+(joker?'special':'')+'">'+label+'</b>'+suits+'<strong>'+n+' 张</strong></li>');
+ for(let r=1;r<=14;r++){
+   const joker=r===14,offset=(r-1)*4,label=joker?'小丑':R.titles[r];
+   const cells=pair.map(hist=>{
+     const counts=hist.slice(offset,offset+(joker?1:4)),total=counts.reduce((a,b)=>a+b,0);
+     if(!total)return '';
+     const suits=counts.map((n,s)=>n?
+      '<span class="pip-count'+(joker?' joker':s%2?' red':'')+'" aria-label="'+(joker?'小丑':R.suitNames[s]+label)+' '+n+' 张">'+
+      (joker?'★':R.suits[s])+(n>1?'<em>×'+n+'</em>':'')+'</span>':'<span></span>').join('');
+     return '<div class="lineup-pips">'+suits+'<strong>'+total+' 张</strong></div>';
+   });
+   if(cells.some(Boolean))rows.push('<tr><th scope="row">'+label+'</th>'+cells.map(c=>'<td>'+(c||'—')+'</td>').join('')+'</tr>');
  }
- return '<div class="stock-sub"><span>共 <strong class="num">'+total+'</strong> 张</span><small>按点数和花色合并，不显示抽牌顺序</small></div>'+
-   '<ol class="stock-list" style="--rows:'+Math.ceil(rows.length/2)+'">'+rows.join('')+'</ol>';
+ return '<table class="lineups" aria-label="双方开局牌组组成"><thead><tr><th scope="col">点数</th>'+header+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
 }
-function stockClock(){
- if(!panel.open||!panel.classList.contains('stock-view'))return;
- const clock=$('stock-time'),left=net.remaining();
- if(!clock||left===null)return;
+function lineupClock(){
+ const clock=$('lineup-time'),left=net.remaining();
+ if(!panel.open||!clock||left===null)return;
  const secs=Math.ceil(left/1000);
  const extra=net.current.extensions?.[R.actor(g)]||0;
  const label=(R.actor(g)?'对方':'我方')+' · '+(secs?secs+'s 加时×'+extra:net.offline?'等待重连':extra?'正在加时':'正在代打');
  if(clock.textContent!==label)clock.textContent=label;
  clock.classList.toggle('urgent',secs<=10);
 }
-function stockView(){
- if(page!=='game')return;
- const clock=net.current?.deadline?'<small id="stock-time" role="timer" aria-live="off"></small>':'';
- openBox('我的余牌'+clock,'<div id="stock-body">'+stockContent()+'</div><div class="cluster end">'+
-   btn('dismiss','返回牌桌','back','primary')+'</div>',{kind:'stock-view'});
- stockClock();
+function lineupsView(){
+ const setup=page==='home';
+ const decks=setup?[pref.slots[pref.active].cards,practiceDeck(pref.level)]:g?.decks;
+ const pair=net.current?net.current.lineups:decks?.map(R.composition);
+ const clock=net.current?.deadline?'<small id="lineup-time" role="timer" aria-live="off"></small>':'';
+ const code=setup?'<details class="rival-pack"><summary>用同一套牌挑战'+names[pref.level]+'</summary>'+
+   '<div class="code-input"><input id="export-code" readonly aria-label="电脑牌组码" value="'+R.deckCode(decks[1])+'">'+btn('copy-deck','复制','copy')+'</div>'+
+   '<small id="copy-message" role="status">在「我的牌组」中打开「牌组码」，粘贴后导入选牌。</small></details>':'';
+ openBox('双方牌组'+clock,'<p class="lineup-help">只显示开局带的牌，打出或抽到后清单不变。'+(clock?'计时继续。':'')+'</p>'+
+   lineupTable(pair)+code+'<div class="cluster end">'+btn('dismiss',setup?'返回练习':'返回牌桌','back','primary')+'</div>',
+   {kind:'lineups-view',dismiss:setup?practice:null});
+ lineupClock();
+}
+function resultHeading(winner){
+ return winner===null?'本局平局':winner===0?'你赢了！':'对方获胜';
 }
 function scoreBox(){
  if(!R.done(g))return;
  const {winner,reason}=g.result;
- const title='<span class="medallion">'+use('compass')+'</span>'+(winner?'对方获胜':'你赢了！');
- const explanation={sold:'三路均已分出归属',empty:(winner?'我方':'对方')+'手牌已用完',stuck:(winner?'我方':'对方')+'已无合法行动',resign:(winner?'我方':'对方')+'已认输'}[reason];
+ const title='<span class="medallion">'+use('chip')+'</span>'+resultHeading(winner);
+ const exhausted=g.hand.every(h=>!h.length)?'双方手牌已用完':'双方都无法行动';
+ const explanation={sold:'三路均已分出归属',
+   exhausted:exhausted+(winner===null?'，双方拿下的路数相同':'，按已拿下的路数结算'),
+   empty:(winner?'我方':'对方')+'手牌已用完',stuck:(winner?'我方':'对方')+'已无合法行动',
+   resign:(winner?'我方':'对方')+'已认输'}[reason];
  const leaders=R.standings(g.board).leaders;
  const row=(t,i)=>{const n=R.sum(g.board[t][i]);return '<b class="num '+(leaders[i]===t?'mint':!R.weight(n)?'invalid':'')+'">'+n+'</b>'};
  const report=R.ports.map((port,i)=>'<div class="result-row"><span>'+port+'</span>'+row(0,i)+row(1,i)+'<span class="'+(leaders[i]===0?'mint':'gold')+'">'+
-  (leaders[i]<0?'待定':leaders[i]===0?'我方':'对方')+'</span></div>').join('');
+  (leaders[i]<0?'未计分':leaders[i]===0?'我方':'对方')+'</span></div>').join('');
  const buttons=net.current?rematchButtons():btn('dismiss','查看牌桌')+btn('home','主菜单','home')+btn('new','再来一局','redo','primary');
  const wrap='<div class="tally"><span>我方</span><strong>'+g.score[0]+' <i>∶</i> '+g.score[1]+'</strong><span>对方</span></div><div class="caption">'+explanation+'</div>'+
   '<div class="result-row header"><span>商队</span><span>我方</span><span>对方</span><span>归属</span></div>'+report+
   (net.current?matchStats():'')+'<div class="cluster end">'+buttons+'</div>';
  openBox(title,wrap,{kind:'results'});
  panel.classList.toggle('victory',winner===0);
- FX.award(net.current?net.current.code+'-'+net.current.number:g,winner===0,pref,sound);
+ panel.classList.toggle('drawn',winner===null);
+ FX.award(net.current?net.current.code+'-'+net.current.number:g,winner===null?null:winner===0,pref,sound);
 }
 function outlook(m,b){
  const pieces=[];
@@ -728,7 +769,17 @@ function dispatch(act){
   case 'dismiss':dismiss();break;
   case 'accept':{const cb=confirmAction;confirmAction=null;closeBox(true);if(cb)cb();break}
   case 'journal':journal();break;
-  case 'stock':stockView();break;
+  case 'lineups':lineupsView();break;
+  case 'copy-deck':copyDeck();break;
+  case 'change-practice':library(pref.active,practice);break;
+  case 'use-default':
+  case 'build-first':{
+    if(!defaultChoice||!panel.open||!panel.classList.contains('deck-reminder'))break;
+    const {index,proceed,back}=defaultChoice;
+    defaultChoice=null;closeBox(true);
+    if(act==='use-default')proceed();else library(index,back);
+    break;
+  }
   case 'unpick':pick=null;table();break;
   case 'discard':secondary(act);break;
   case 'clear':select(-1);break;
@@ -785,8 +836,16 @@ function dirty(){
  const original=pref.slots[draft.index],ids=original.cards||[];
  return original.label!==draft.label||draft.ids.size!==ids.length||ids.some(id=>!draft.ids.has(id));
 }
-function library(){
- navigate('deck');loadSlot(pref.active);editor();
+let returnFromLibrary=null;
+function library(index=pref.active,back=null){
+ returnFromLibrary=back;
+ navigate('deck');loadSlot(index);editor();
+}
+function finishLibrary(saved=false){
+ const back=returnFromLibrary;
+ returnFromLibrary=null;
+ menu();
+ if(back)back(saved);
 }
 function editCard(c){
  let selected=draft.ids.has(c.id);
@@ -803,7 +862,7 @@ function rows(){
   '<p class="editor-note">亮牌已选。点行首花色可整行切换。<br>两副中同花同点的牌可以同时选入。</p></div>';
 }
 function editor(){
- let title='<header class="editor-nav spread"><div class="cluster">'+icoBtn('leave','返回主菜单','back')+'<h2>我的牌组</h2></div>'+
+ let title='<header class="editor-nav spread"><div class="cluster">'+icoBtn('leave',returnFromLibrary?'返回开局设置':'返回主菜单','back')+'<h2>我的牌组</h2></div>'+
   '<div class="cluster">'+btn('deck-code','牌组码','copy')+btn('resetDeck','标准<span class="wide-word">牌组</span>','redo')+btn('clearDeck','<span class="wide-word">全部</span>清空','bin')+icoBtn('rules','规则手册','book')+'</div></header>';
  let sidebar='<aside class="sidebar"><div class="shelf-title"><h3>牌组存档</h3><span class="muted">本机</span></div><div class="slots">'+
   arr(4,i=>'<button class="slot'+(i===draft.index?' chosen':'')+'" data-slot="'+i+'" title="'+text(pref.slots[i].label)+'">'+(i===pref.active?'◆ ':'')+(i+1)+'</button>')+
@@ -849,6 +908,18 @@ function editClick(el){
   el.classList.toggle('included',add);el.setAttribute('aria-pressed',String(add));editStats();
  }
 }
+// Starter lists fill only the import field. Replacing a saved slot still
+// requires the same explicit import and save steps as a pasted deck code.
+function fillExample(which){
+ const field=$('import-code');
+ if(!field)return;
+ const cards=which==='six'?
+   R.pool.filter(c=>[10,11,13].includes(c.r)).map(c=>c.id).concat(R.pool.filter(c=>c.r===6).slice(0,6).map(c=>c.id)):
+   AI.championDeck();
+ field.value=R.deckCode(cards);
+ field.dispatchEvent(new Event('input'));
+ $('import-message').textContent=(which==='six'?'10 × 8、6 × 6、J × 8、K × 8。':'庄家同款，共 30 张。')+'点「导入选牌」可先检查牌组。';
+}
 function deckTransfer(){
  const deck=[...draft.ids],code=R.deckCode(deck);
  const content='<div class="join-form deck-transfer">'+
@@ -857,7 +928,8 @@ function deckTransfer(){
    '<small>当前选择还不能生成牌组码。'+text(R.checkDeck(deck))+'。</small>')+
   '<small id="copy-message" role="status">牌组码只包含选中的牌，可以发给朋友，或带到其他设备使用。</small>'+
   '<div class="or">导入到第 '+(draft.index+1)+' 套</div>'+
-  '<input aria-label="导入牌组码" id="import-code" placeholder="在此粘贴 WH1 开头的牌组码" autocomplete="off" spellcheck="false" maxlength="128">'+
+  '<div class="example-packs"><small>试用牌组</small>'+btn('sample-six','10 · 6 · J · K')+btn('sample-boss','庄家同款')+'</div>'+
+  '<input aria-label="导入牌组码" id="import-code" placeholder="在此粘贴 CV1 开头的牌组码" autocomplete="off" spellcheck="false" maxlength="128">'+
   '<small id="import-message" role="status">仅替换编辑中的选牌。点「保存并使用」才会写入本机。</small>'+
   '<div class="cluster end">'+btn('dismiss','返回')+'<button data-do="import-deck" class="btn primary" disabled>导入选牌</button></div></div>';
  openBox('牌组码',content,{kind:'narrow'});
@@ -888,19 +960,19 @@ function importDeck(){
 }
 function editAction(act){
  if(act==='deck-code'){deckTransfer();return}
- if(act==='copy-deck'){copyDeck();return}
+ if(act==='sample-six'||act==='sample-boss'){fillExample(act.slice(7));return}
  if(act==='import-deck'){importDeck();return}
  if(act==='leave'){
-  if(dirty())confirmBox('返回主菜单？','这次还没有保存的改动将被放弃。','放弃改动',menu);
-  else menu();
+  if(dirty())confirmBox(returnFromLibrary?'返回开局设置？':'返回主菜单？','这次还没有保存的改动将被放弃。','放弃改动',finishLibrary);
+  else finishLibrary();
   return;
  }
  if(act==='useDeck'){
    let cards=[...draft.ids].sort((a,b)=>a-b),label=draft.label.trim();
    if(R.checkDeck(cards)||!label)return;
    pref.active=draft.index;pref.slots[draft.index]={label,cards};
-   savePref();menu();
-   if(persist)toast(g&&!R.over(g)?'牌组已保存，从下一局开始使用':'已使用「'+label+'」 · '+cards.length+' 张');
+   savePref();finishLibrary(true);
+   if(persist&&!panel.open)toast(g&&!R.over(g)?'牌组已保存，从下一局开始使用':'已使用「'+label+'」 · '+cards.length+' 张');
    return;
  }
  if(act==='resetDeck'||act==='clearDeck'){
@@ -913,6 +985,7 @@ function editAction(act){
    else confirmBox(reset?'恢复标准 30 张？':'清空两副的选择？','只影响当前编辑中的牌组，保存后才会写入存档。',reset?'恢复标准':'全部清空',change);
    return;
  }
+ if(!/^(all|none|suit[0-3])$/.test(act))return;
  let ids=R.pool.filter(c=>c.pack===draft.pack&&(act.startsWith('suit')?c.s===Number(act.at(-1))&&c.r<=13:true)).map(c=>c.id);
  let add=act==='all'||(act!=='none'&&!ids.every(id=>draft.ids.has(id)));
  for(const id of ids)if(add)draft.ids.add(id);else draft.ids.delete(id);

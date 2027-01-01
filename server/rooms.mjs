@@ -37,7 +37,7 @@ async function readInput(req){
   requireRoom(!site||site==='same-origin'||site==='none',403,'请从游戏页面进入房间。');
   const mime=(req.headers.get('content-type')||'').split(';')[0].trim();
   requireRoom(mime==='application/json',415,'请求格式错误。');
-  const auth=req.headers.get('x-harbor-seat');
+  const auth=req.headers.get('x-caravan-seat');
   requireRoom(typeof auth==='string'&&/^[a-f0-9]{48}$/.test(auth),401,'此浏览器没有可用的席位。');
   requireRoom(Number(req.headers.get('content-length')||0)<=4096,413,'请求内容过长。');
   const stream=req.body?.getReader();
@@ -54,7 +54,7 @@ async function readInput(req){
   let data;
   try{data=JSON.parse(raw+decode.decode())}catch{throw new RoomError(400,'请求格式错误。')}
   requireRoom(data&&typeof data==='object'&&!Array.isArray(data),400,'请求格式错误。');
-  return {data,hash:await fingerprint('windharbor:seat:'+auth)};
+  return {data,hash:await fingerprint('caravan:seat:'+auth)};
 }
 function player(R,data,seat){
   const err=R.checkDeck(data.deck);
@@ -71,6 +71,9 @@ function responseFor(R,row,r,seat,now){
   if(!r)return json({...meta,unchanged:true});
   const order=[seat,1-seat];
   return json({...meta,seat,number:r.number,turnSeconds:r.turnSeconds||0,deadline:r.deadline||null,
+    // The immutable selections are committed before either player sees
+    // their opponent's composition. Never send a pack ID or draw order.
+    lineups:order.map(p=>r.players[p]?R.composition(r.players[p].deck):null),
     names:order.map(p=>r.players[p]?.name||''),wins:order.map(p=>r.wins[p]),
     extensions:r.turnSeconds&&r.game?order.map(p=>r.extensions?.[p]??2):null,
     undo:undoView(R,r,seat),requests:order.map(p=>r.requests[p]),deckSize:r.players[seat].deck.length,
@@ -116,16 +119,39 @@ function answerUndo(R,r,seat,accept,rng){
   r.game=prior;
   r.undo={usedBy:author};
 }
+function recordWin(r){
+  const winner=r.game.result?.winner;
+  if(winner===0||winner===1)r.wins[winner]++;
+}
+// Players vote independently. Accept a response concurrent with the other
+// seat, but never replay a stale vote after this seat cancelled or a new deal began.
+function vote(R,r,seat,data,revision){
+  if(data.action==='ready')requireRoom(!r.game&&r.players[1],409,'请在双方入座后、发牌前确认准备。');
+  else requireRoom(r.game&&R.done(r.game),409,'请先完成本局。');
+  requireRoom(typeof data.ready==='boolean',400,'请确认是否准备。');
+  r.voteFloor??=[revision,revision];
+  requireRoom(Number.isSafeInteger(data.revision)&&data.revision>=r.voteFloor[seat]&&
+    data.revision<=revision,409,'牌局已更新，正在同步。');
+  r.voteFloor[seat]=revision+1;
+  r.requests[seat]=data.ready;
+  if(r.requests.every(Boolean)){
+    delete r.voteFloor;
+    begin(R,r,dice());
+  }
+}
+function prepareWrite(row,r,seat,now,keepClock=false){
+  row.revision++;
+  if(!keepClock){
+    r.deadline=r.turnSeconds&&r.game&&!r.game.result?now+r.turnSeconds*1000:null;
+    r.turnRevision=row.revision;
+  }
+  row.expires=now+TTL;
+  if(seat)row.seen_guest=now;else row.seen_host=now;
+  row.payload=JSON.stringify(r);
+}
 function transition(R,r,seat,data,rng){
   const game=r.game;
-  requireRoom(game,409,'还在等待朋友加入。');
-  if(data.action==='rematch'){
-    requireRoom(R.done(game),409,'请先完成本局。');
-    requireRoom(typeof data.ready==='boolean',400,'请确认是否再来一局。');
-    r.requests[seat]=data.ready;
-    if(r.requests.every(Boolean))begin(R,r,rng);
-    return;
-  }
+  requireRoom(game,409,'还在等待双方准备。');
   requireRoom(!R.done(game),409,'本局已结束。');
   if(data.action==='undo-request'){
     requireRoom(undoView(R,r,seat).canAsk,409,'只能申请撤回自己刚走的一步，每局双方共用一次。');
@@ -144,7 +170,7 @@ function transition(R,r,seat,data,rng){
     try{r.game=R.play(game,action)}
     catch{throw new RoomError(422,'这一步不符合当前牌局规则。')}
   }
-  if(r.game.result)r.wins[r.game.result.winner]++;
+  recordWin(r);
 }
 // Deduct elapsed periods from this player only. Measure extensions from
 // the previous deadline so that refreshes, lag and inactive tabs cannot
@@ -170,17 +196,18 @@ function playExpiredTurn(R,r){
   next.last=last;
   next.history[next.history.length-1]=last;
   r.game=next;
-  if(next.result)r.wins[next.result.winner]++;
+  recordWin(r);
 }
 export async function handleRoom(req,R,store,clientAddress='local',now=Date.now()){
   try{
     const {data,hash}=await readInput(req);
     const {action,code}=data;
-    requireRoom(['create','join','state','play','resign','rematch','close','undo-request','undo-answer'].includes(action),400,'未知操作。');
+    const voting=action==='ready'||action==='rematch';
+    requireRoom(['create','join','ready','state','play','resign','rematch','close','undo-request','undo-answer'].includes(action),400,'未知操作。');
     if(action==='create'||action==='join'){
       // Short-lived per-minute digests only. Never store an IP address.
       const minute=Math.floor(now/60000);
-      const bucket=await fingerprint('windharbor:rate:'+minute+':'+action+':'+clientAddress);
+      const bucket=await fingerprint('caravan:rate:'+minute+':'+action+':'+clientAddress);
       requireRoom(await store.allow(bucket,(minute+1)*60000,action==='create'?18:48),429,'操作太频繁，请稍后再试。');
     }
     if(action==='create'){
@@ -217,7 +244,7 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
       seat=1;
       row.guest=hash;
       r.players[1]=player(R,data,1);
-      begin(R,r,dice());
+      // Commit both selections now. Only the two ready votes can start play.
     }else if(automatic){
       // A late play cannot be applied to the new turn. Return the actual
       // state to its sender just as we would for a state poll.
@@ -234,26 +261,32 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
       // delayed play only if the board is still on that very same turn.
       const sameTurn=action==='play'&&Number.isSafeInteger(data.revision)&&
         data.revision>=(r.turnRevision??expected)&&data.revision<expected;
-      requireRoom(data.revision===expected||sameTurn,409,'牌局已更新，正在同步。');
+      requireRoom(data.revision===expected||sameTurn||voting,409,'牌局已更新，正在同步。');
       if(action==='close'){
         requireRoom(!seat&&(!r.game||R.done(r.game)),409,'仅房主可以关闭未开始或已结束的房间。');
         requireRoom(await store.remove(row),409,'牌局已更新，正在同步。');
         return json({closed:true});
       }
-      transition(R,r,seat,data,dice());
+      if(voting)vote(R,r,seat,data,expected);
+      else transition(R,r,seat,data,dice());
     }
     // Asking or declining does not give either player extra time.
     const keepClock=!automatic&&(action==='undo-request'||(action==='undo-answer'&&!data.accept)||
       extended&&(action==='state'||action==='join'));
-    if(!keepClock){
-      r.deadline=r.turnSeconds&&r.game&&!R.done(r.game)?now+r.turnSeconds*1000:null;
-      r.turnRevision=expected+1;
-    }
-    row.revision++;
-    row.expires=now+TTL;
-    if(seat)row.seen_guest=now;else row.seen_host=now;
-    row.payload=JSON.stringify(r);
+    prepareWrite(row,r,seat,now,keepClock);
     if(!await store.update(row,expected,now)){
+      if(voting&&!automatic){
+        const latest=await store.get(code);
+        if(latest&&latest.expires>now&&hash===(seat?latest.guest:latest.host)){
+          const saved=JSON.parse(latest.payload);
+          if(saved.game&&!R.done(saved.game)||saved.requests[seat]===data.ready)
+            return responseFor(R,latest,saved,seat,now);
+          const prior=latest.revision;
+          vote(R,saved,seat,data,prior);
+          prepareWrite(latest,saved,seat,now);
+          if(await store.update(latest,prior,now))return responseFor(R,latest,saved,seat,now);
+        }
+      }
       if(automatic||extended&&(action==='state'||action==='join')){
         const fresh=await store.get(code);
         if(fresh&&fresh.expires>now&&hash===(seat?fresh.guest:fresh.host))

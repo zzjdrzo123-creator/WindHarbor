@@ -20,7 +20,7 @@ function fixture(bundled=true){
     pause(){this.paused=true}
     async play(){this.paused=false;this.dispatchEvent(new Event('playing'))}
   }
-  const create=runInNewContext(code+'\nmakeHarborRadio',{Audio,document,window,setTimeout,clearTimeout});
+  const create=runInNewContext(code+'\nmakeCaravanRadio',{Audio,document,window,setTimeout,clearTimeout});
   const radio=create({radioBus(){return null}},()=>{});
   radio.configure(true,32);
   assert.equal(players.length,0,'wait for a trusted user interaction');

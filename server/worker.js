@@ -33,7 +33,7 @@ export default {
     }
     if(env.BUCKET&&path==='/assets/radio/station.m4a')return streamStation(request,env.BUCKET);
     if(env.BUCKET&&(path==='/'||path==='/index.html')){
-      return staticResponse(request,name=>readAsset(name).replace('<head>','<head>\n  <meta name="windharbor-radio" content="新维加斯电台">'));
+      return staticResponse(request,name=>readAsset(name).replace('<head>','<head>\n  <meta name="caravan-radio" content="新维加斯电台">'));
     }
     return staticResponse(request,readAsset);
   }

@@ -1,7 +1,7 @@
 'use strict';
 /* A single transparent layer is present only during a flourish. Motion is
    time-based so particles travel the same distance on a 60 or 120 Hz screen. */
-function makeHarborEffects(R){
+function makeCaravanEffects(R){
  const tau=Math.PI*2,random=(lo,hi)=>lo+Math.random()*(hi-lo);
  const point=r=>({x:r.left+r.width/2,y:r.top+r.height/2});
  const bounds=el=>el?.getBoundingClientRect();
@@ -232,6 +232,7 @@ function makeHarborEffects(R){
  function award(id,win,opts,sound){
    if(lastAward===id)return;
    lastAward=id;
+   if(win===null){sound('room');return}
    sound(win?'win':'loss');
    if(!win||!opts.motion||document.hidden)return;
    const box=document.querySelector('dialog.results'),b=bounds(box);

@@ -1,5 +1,5 @@
 'use strict';
-/* Wind Harbor · One rules engine for the table, the bot and the room server. */
+/* Caravan · One rules engine for the table, the bot and the room server. */
 function makeRules(){
  const suits=['♠','♥','♣','♦'], suitNames=['黑桃','红心','梅花','方块'];
  const titles=['','A','2','3','4','5','6','7','8','9','10','J','Q','K','★'];
@@ -34,12 +34,12 @@ function makeRules(){
    const digits=Array(27).fill(0);
    for(const id of ids)digits[id>>2]|=1<<(id%4);
    const body=digits.map(x=>x.toString(16)).join('').toUpperCase();
-   return 'WH1-'+body.match(/.{9}/g).join('-')+'-'+checksum(digits);
+   return 'CV1-'+body.match(/.{9}/g).join('-')+'-'+checksum(digits);
  }
  function readDeckCode(input){
    if(typeof input!=='string'||input.length>128)return null;
    const code=input.replace(/[\s-]/g,'').toUpperCase();
-   if(!/^WH1[A-F0-9]{29}$/.test(code))return null;
+   if(!/^(?:CV1|WH1)[A-F0-9]{29}$/.test(code))return null;
    const digits=[...code.slice(3,-2)].map(x=>parseInt(x,16));
    if(checksum(digits)!==code.slice(-2))return null;
    const ids=pool.filter(c=>digits[c.id>>2]&(1<<(c.id%4))).map(c=>c.id);
@@ -92,11 +92,13 @@ function makeRules(){
  }
  const opening=g=>g.step<6;
  const done=g=>g.result!=null;
- const actor=g=>(g.starter+g.step)%2;
+ // A pass is not a move. Consecutive actions can belong to one seat.
+ // The parity fallback reads rooms already in progress before passes existed.
+ const actor=g=>g.turn??(g.starter+g.step)%2;
  const status=g=>done(g)?'end':opening(g)?'open':'play';
  const key=m=>[m.kind,m.id,m.t,m.i,m.k].join('/');
  function fromOrders(decks,level=1,starter=0){
-   if(!Array.isArray(decks)||decks.length!==2||![0,1].includes(starter)||![0,1,2].includes(level))
+   if(!Array.isArray(decks)||decks.length!==2||![0,1].includes(starter)||![0,1,2,3].includes(level))
      throw Error('开局参数错误');
    for(const d of decks){
      const error=checkDeck(d);
@@ -104,7 +106,7 @@ function makeRules(){
      if(countNumbers(d.slice(0,8))<3)throw Error('起手不足三张数字牌');
    }
    return {
-     version:3,level,starter,step:0,board:[[[],[],[]],[[],[],[]]],
+     version:3,level,starter,turn:starter,step:0,board:[[[],[],[]],[[],[],[]]],
      decks:decks.map(d=>d.slice()),hand:decks.map(d=>d.slice(0,8)),draw:decks.map(d=>d.slice(8)),
      deckSizes:count(decks),score:[0,0],history:[],last:null,result:null
    };
@@ -215,10 +217,24 @@ function makeRules(){
    const board=apply(g.board,m);
    const last={...m,p,step:g.step,detail:describe(g.board,m,p,board)};
    const {winner,score}=standings(board);
-   const z={...g,board,hand,draw,score,step:g.step+1,last,history:g.history.concat(last)};
+   const z={...g,board,hand,draw,score,turn:1-p,step:g.step+1,last,history:g.history.concat(last)};
    if(winner!==null)z.result={winner,reason:'sold'};
-   else if(!hand[1-p].length||(!draw[1-p].length&&!moves(z).length))
-     z.result={winner:p,reason:hand[1-p].length?'stuck':'empty'};
+   else if(!opening(z)){
+     // An empty stock still allows plays from hand and disbanding. A player
+     // without cards cannot disband. Test both seats against the NEW board:
+     // e.g. a blocked jack can become playable again after the next move.
+     const canAct=side=>hand[side].length>0&&
+       (draw[side].length>0||legal(board,hand[side],side,false).length>0);
+     if(!canAct(1-p)){
+       if(canAct(p)){
+         z.turn=p;
+         last.skipped=hand[1-p].length?'stuck':'empty';
+       }else{
+         const tied=score[0]===score[1];
+         z.result={winner:tied?null:score[0]>score[1]?0:1,reason:'exhausted'};
+       }
+     }
+   }
    return z;
  }
  // Only the original deal and legal moves are needed to restore a game.
@@ -238,16 +254,18 @@ function makeRules(){
  function sane(g){
    try{return !!g&&JSON.stringify(restore(save(g)))===JSON.stringify(g)}catch{return false}
  }
- // No opponent deck list, hidden discards or future draw order in the AI input.
+ // Only the public starting counts, exposed cards and hand sizes are known
+ // about the opponent. The sorted reserve contains no draw-order signal.
  function view(g){
    const p=actor(g),seen=new Set(g.history.filter(a=>a.p!==p&&a.i>=0).map(a=>a.id));
    return {p,level:g.level,board:g.board,step:g.step,hand:g.hand[p].slice(),
      reserve:g.draw[p].slice().sort((a,b)=>a-b),otherSize:g.hand[1-p].length,
-     otherDraw:g.draw[1-p].length,unseen:pool.filter(c=>!seen.has(c.id)).map(c=>c.id),choices:moves(g)};
+     lineup:composition(g.decks[1-p]),otherDraw:g.draw[1-p].length,
+     unseen:pool.filter(c=>!seen.has(c.id)).map(c=>c.id),choices:moves(g)};
  }
  // A fixed histogram is independent of the order of every draw. Combine
  // matching cards across packs and put all four jokers in the last bin.
- function stockCounts(cards){
+ function composition(cards){
    const counts=Array(53).fill(0);
    for(const id of cards)counts[Math.min(52,id%54)]++;
    return counts;
@@ -258,16 +276,17 @@ function makeRules(){
    const sides=[seat,1-seat];
    const history=g.history.map(a=>({
      kind:a.kind,p:a.p^seat,t:a.t^seat,i:a.i,k:a.k,step:a.step,detail:a.detail,automatic:!!a.automatic,
+     ...(a.skipped?{skipped:a.skipped}:{}),
      id:a.kind==='discard'&&a.p!==seat?null:a.id
    }));
    const blanks=n=>Array(n).fill(null);
-   return {version:3,starter:g.starter^seat,step:g.step,board:sides.map(t=>g.board[t]),
+   return {version:3,starter:g.starter^seat,turn:actor(g)^seat,step:g.step,board:sides.map(t=>g.board[t]),
      hand:[g.hand[seat].slice(),blanks(g.hand[1-seat].length)],draw:sides.map(t=>blanks(g.draw[t].length)),
-     stockCounts:stockCounts(g.draw[seat]),deckSizes:sides.map(t=>g.deckSizes[t]),score:sides.map(t=>g.score[t]),history,last:history.at(-1)||null,
-     result:g.result?{winner:g.result.winner^seat,reason:g.result.reason}:null};
+     deckSizes:sides.map(t=>g.deckSizes[t]),score:sides.map(t=>g.score[t]),history,last:history.at(-1)||null,
+     result:g.result?{winner:g.result.winner===null?null:g.result.winner^seat,reason:g.result.reason}:null};
  }
  return {suits,suitNames,titles,types,ports,caps,dirs,pool,title,name,number,countNumbers,count,who,base,checkDeck,deckCode,readDeckCode,
    shuffle,openingOrder,value,sum,weight,leader,standings,valid,opening,done,over:done,actor,status,create,fromOrders,
-   key,legal,legalOpen,moves,apply,describe,play,save,restore,sane,view,stockCounts,project};
+   key,legal,legalOpen,moves,apply,describe,play,save,restore,sane,view,composition,project};
 }
 if(typeof module!=='undefined'&&module.exports)module.exports=makeRules;

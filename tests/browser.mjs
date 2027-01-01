@@ -36,21 +36,57 @@ try{
   const [host,guest,other]=await Promise.all([setup(),setup(true),setup()]);
   const players=[host,guest];
   await host.goto(url);
+  assert.equal(await host.title(),'商队牌');
   await click(host,'practice');
+  await host.locator('[data-level="3"]').click();
+  await click(host,'lineups');
+  assert.equal(await host.inputValue('#export-code'),R.deckCode(bot.championDeck()));
+  await click(host,'dismiss');
   await click(host,'new');
+  await click(host,'build-first');
+  assert.equal(await host.locator('#size').innerText(),'30');
+  await click(host,'leave');
+  await click(host,'new');
+  await click(host,'use-default');
   await playOpeningCard(host);
   await host.waitForFunction(()=>g.step===2);
+  assert.equal(await host.evaluate(()=>g.level===3&&g.hand[1].length===7),true);
   await click(host,'home');
-  const save=await host.evaluate(()=>localStorage.getItem('windharbor.game.v3'));
+  const save=await host.evaluate(()=>localStorage.getItem('caravan.game.v3'));
   assert.ok(save);
   await click(host,'multiplayer');
   assert.equal(await host.inputValue('#room-clock'),'60');
   await host.selectOption('#room-clock','90');
   await click(host,'host-room');
+  await click(host,'use-default');
   const link=await host.inputValue('#invite-url');
   assert.ok(link.startsWith(url+'#room='));
   await guest.goto(link);
+  await guest.fill('#player-name','沙漠牌手');
   await guest.locator('[data-do=join-room]').tap();
+  await click(guest,'build-first');
+  assert.equal(await guest.locator('#size').innerText(),'30');
+  await guest.locator('[data-slot="1"]').tap();
+  await click(guest,'deck-code');
+  await click(guest,'sample-boss');
+  assert.equal(await guest.inputValue('#import-code'),R.deckCode(bot.championDeck()));
+  await click(guest,'sample-six');
+  const deck=R.readDeckCode(await guest.inputValue('#import-code'));
+  assert.deepEqual([10,6,11,13].map(r=>deck.filter(id=>R.pool[id].r===r).length),[8,6,8,8]);
+  await click(guest,'import-deck');
+  await click(guest,'useDeck');
+  assert.equal(await guest.inputValue('#player-name'),'沙漠牌手');
+  assert.equal(await guest.inputValue('#room-deck'),'1');
+  assert.equal(await guest.inputValue('#join-code'),link.split('=')[1]);
+  await click(guest,'join-room');
+  await Promise.all(players.map(p=>p.waitForSelector('.review .lineups')));
+  const lineups=await Promise.all(players.map(p=>p.locator('.lineups').innerText()));
+  for(const p of players)assert.equal(await p.evaluate(()=>!net.current.game&&!net.current.deadline),true);
+  assert.notEqual(lineups[0],lineups[1]);
+  await guest.reload();
+  await guest.waitForSelector('.review .lineups');
+  assert.deepEqual(await guest.evaluate(()=>net.current.lineups),[R.composition(deck),R.composition(R.base())]);
+  await Promise.all(players.map(p=>click(p,'ready')));
   await Promise.all(players.map(p=>seated(p,1)));
   await guest.reload();
   await seated(guest,1);
@@ -59,18 +95,17 @@ try{
     assert.deepEqual(view,[seat,8,true,true]);
     assert.equal(await p.evaluate(()=>net.current.turnSeconds),90);
     assert.equal(await p.locator('#turn-clock').count(),1);
-    await click(p,'stock');
-    assert.equal(await p.locator('dialog[open] #stock-time').count(),1);
-    const bins=await p.locator('[data-bin]').evaluateAll(list=>list.reduce((a,el)=>{
-      a[+el.dataset.bin]=+el.dataset.copies;return a;
-    },Array(53).fill(0)));
-    const hand=await p.evaluate(()=>g.hand[0]);
-    assert.deepEqual(bins,R.stockCounts(R.base().filter(id=>!hand.includes(id))));
+    await click(p,'lineups');
+    assert.equal(await p.locator('dialog[open] #lineup-time').count(),1);
+    assert.equal(await p.locator('dialog[open] .lineups').innerText(),lineups[seat]);
+    assert.equal(await p.evaluate(()=>!('stockCounts' in g)),true);
+    assert.equal(await p.locator('[data-do=stock]').count(),0);
     assert.equal(await p.evaluate(()=>g.draw.flat().every(id=>id===null)),true);
     await click(p,'dismiss');
   }
   await other.goto(link);
   await click(other,'join-room');
+  await click(other,'use-default');
   await other.waitForFunction(()=>document.querySelector('#room-error')?.textContent.includes('入座'));
   assert.equal(await other.evaluate(()=>net.current),null);
   await other.context().close();
@@ -79,12 +114,17 @@ try{
   const off=players[1-start].context();
   await off.setOffline(true);
   await players[1-start].waitForFunction(()=>net.offline);
-  let step=0;
+  let step=0,side=start;
   while(step<124){
-    const side=(start+step)%2,p=players[side];
+    const p=players[side];
     await p.waitForFunction(n=>g.step===n&&!net.busy&&!net.offline&&(R.done(g)||active()),step);
     const v=await p.evaluate(()=>({hand:g.hand[0],board:g.board,choices,step:g.step,result:g.result}));
     if(v.result)break;
+    if(step===10){
+      await click(p,'lineups');
+      assert.equal(await p.locator('dialog[open] table.lineups').innerText(),lineups[side]);
+      await click(p,'dismiss');
+    }
     const move=bot.choose({...v,p:0,level:1},rng);
     const index=v.choices.findIndex(m=>R.key(m)===R.key(move));
     assert.ok(index>=0);
@@ -95,12 +135,13 @@ try{
     else await play('[data-move="'+index+'"]');
     if(await p.locator('dialog[open] [data-do=accept]').count())await click(p,'accept');
     await p.waitForFunction(n=>g.step>n&&!net.busy,step);
+    side^=await p.evaluate(()=>R.actor(g));
     step++;
     if(step===1)await off.setOffline(false);
     if(step===4){
       await click(host,'room-info');
       await click(host,'home');
-      assert.equal(await host.evaluate(()=>localStorage.getItem('windharbor.game.v3')),save);
+      assert.equal(await host.evaluate(()=>localStorage.getItem('caravan.game.v3')),save);
       await click(host,'resume-room');
       await seated(host,1);
     }
@@ -110,7 +151,7 @@ try{
   await scores();
   for(const p of players)assert.equal(await p.locator('#turn-clock').count(),0);
   const ends=await Promise.all(players.map(p=>p.evaluate(()=>({winner:g.result.winner,score:g.score,step:g.step}))));
-  assert.notEqual(ends[0].winner,ends[1].winner);
+  assert.equal(ends[0].winner,ends[1].winner===null?null:1-ends[1].winner);
   assert.deepEqual(ends[0].score,ends[1].score.slice().reverse());
   assert.equal(ends[0].step,ends[1].step);
   await click(host,'rematch');

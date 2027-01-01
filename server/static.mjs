@@ -4,7 +4,8 @@ export const publicFiles={
   'index.html':'text/html; charset=utf-8',
   'game.css':'text/css; charset=utf-8',
   'parlor.css':'text/css; charset=utf-8',
-  'assets/midnight.webp':'image/webp',
+  'mojave.css':'text/css; charset=utf-8',
+  ...Object.fromEntries(['mojave','neon','frontier','marquee','outlaws'].map(name=>['assets/'+name+'.webp','image/webp'])),
   'sfx.js':'text/javascript; charset=utf-8',
   'radio.js':'text/javascript; charset=utf-8',
   ...Object.fromEntries(['moments','aloha','buffalo'].map(name=>['assets/radio/'+name+'.mp3','audio/mpeg'])),
@@ -17,15 +18,14 @@ export const publicFiles={
   'game.js':'text/javascript; charset=utf-8',
   'online.js':'text/javascript; charset=utf-8',
   'rooms-ui.js':'text/javascript; charset=utf-8',
-  'assets/harbor.webp':'image/webp',
   'assets/oak.webp':'image/webp',
   'assets/cloth.webp':'image/webp',
-  'assets/wind.ico':'image/x-icon'
+  'assets/spade.svg':'image/svg+xml'
 };
 export function staticResponse(req,read){
   const path=new URL(req.url).pathname;
   const file=path==='/'?'index.html':path.slice(1);
-  if(path==='/api/health')return Response.json({ok:true,protocol:3},{headers:{'Cache-Control':'no-store'}});
+  if(path==='/api/health')return Response.json({ok:true,protocol:4},{headers:{'Cache-Control':'no-store'}});
   if(!['GET','HEAD'].includes(req.method))return new Response('Method not allowed',{status:405});
   if(!Object.hasOwn(publicFiles,file))return new Response('Not found',{status:404});
   const type=publicFiles[file];

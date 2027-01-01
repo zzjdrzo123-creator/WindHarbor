@@ -1,13 +1,13 @@
 'use strict';
 // A station is a single long-form recording. Keep it on the same media
 // element across menus, games and rounds. No audio loads before interaction.
-function makeHarborRadio(mixer,onChange,onProgress=()=>{}){
+function makeCaravanRadio(mixer,onChange,onProgress=()=>{}){
  const tracks=[
    {id:'moments',title:'Pleasant Moments',name:'闲暇时光',artist:'Scott Joplin',year:1916},
    {id:'aloha',title:'Aloha ʻOe',name:'海湾告别',artist:'William Smith & Walter K. Kolomoku',year:1915},
    {id:'buffalo',title:'The Buffalo Rag',name:'水牛城拉格',artist:'Vess L. Ossman',year:1906}
  ];
- const title=document.querySelector('meta[name="windharbor-radio"]')?.content;
+ const title=document.querySelector('meta[name="caravan-radio"]')?.content;
  const station=title?{id:'station',title,name:title}:null;
  let broadcast=!!station;
  const track=()=>broadcast?station:tracks[index];
