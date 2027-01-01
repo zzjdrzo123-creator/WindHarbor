@@ -1,10 +1,10 @@
 'use strict';
-const R=makeRules(), AI=makeBot(R), A=makeArt();
+const R=makeRules(), AI=makeBot(R), M=makeMarket(R), A=makeArt();
 const {icon,use,front,back}=A;
 const SFX=makeTableAudio(),FX=makeCaravanEffects(R);
 const RADIO=makeCaravanRadio(SFX,refreshRadio,refreshPosition);
 const $=id=>document.getElementById(id), one=(q,n=document)=>n.querySelector(q), all=(q,n=document)=>[...n.querySelectorAll(q)];
-const ui=$('root'),panel=$('overlay'), levels=['简单','普通','困难','终极困难'], names=['旅人','枪手','牌王','庄家'];
+const ui=$('root'),panel=$('overlay'), levels=['简单','中等','困难','终极困难'], names=['旅人','枪手','牌王','庄家'];
 const text=x=>String(x).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const by=(a,b)=>R.pool[a].r-R.pool[b].r||R.pool[a].s-R.pool[b].s||a-b;
 const arr=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('');
@@ -63,6 +63,9 @@ function stopped(){
  session++;clearTimeout(job);
 }
 function navigate(to){
+ if(page==='market'&&to!=='market'){
+   clearTimeout(stallClock);shownMarket=null;chosenLot=null;
+ }
  stopped();clearDrag();FX.clear();RADIO.warning(false);page=to;document.body.dataset.page=page;pick=null;
  if(panel.open)panel.close();resumePanel=null;
  all('.flight').forEach(el=>el.remove());window.scrollTo(0,0);
@@ -80,7 +83,7 @@ function openBox(title,body,config={}){
 function closeBox(silent=false){
  if(panel.open)panel.close();let f=resumePanel;resumePanel=null;
  if(!silent){
-   if(f)f();else if(page==='game')schedule();
+   if(f)f();else if(page==='game')schedule();else if(page==='market')scheduleMarket();
  }
 }
 function dismiss(){if(panel.dataset.lock!=='true')closeBox()}
@@ -224,37 +227,51 @@ async function full(){
 document.addEventListener('fullscreenchange',refreshSettings);
 function menu(){
  navigate('home');
- let resume=g&&!R.over(g),d=pref.slots[pref.active];
+ let resume=!!soloMarket||g&&!R.over(g),d=pref.slots[pref.active];
  const recent=net.getSeats()[0];
  ui.innerHTML='<main class="foyer">'+
  '<div class="home-tools cluster">'+radioBtn()+themeBtn()+soundBtn()+icoBtn('full','切换全屏','full')+icoBtn('settings','设置','gear')+'</div>'+
  '<section class="home-stack stack"><h1 class="wordmark"><img src="assets/marquee.webp" width="1536" height="1024" fetchpriority="high" alt="商队牌"></h1>'+
  '<button data-do="multiplayer" class="btn primary launch">'+icon('players')+'好友联机'+icon('arrow')+'</button>'+
- '<button class="btn practice" data-do="'+(resume?'resume':'practice')+'">'+icon('badge')+(resume?'继续单机':'单人练习')+'<small>'+levels[resume?g.level:pref.level]+'</small></button>'+
+ '<button class="btn practice" data-do="'+(resume?'resume':'practice')+'">'+icon('badge')+(soloMarket?'继续轮选':resume?'继续单机':'单人练习')+'<small>'+levels[soloMarket?.level??(resume?g.level:pref.level)]+'</small></button>'+
  '<div class="small-actions">'+btn('library','我的牌组','decks')+btn('rules','规则手册','book')+'</div>'+
  '<div class="flex home-info">'+(recent?'<button class="bare" data-do="resume-room">'+icon('players',17)+' 返回房间 '+net.format(recent.code)+'</button>':
- resume?'<span>单机已走 '+g.step+' 步</span>':'<button class="bare" data-do="library">'+text(d.label)+'　'+d.cards.length+' 张</button>')+
+ soloMarket?'<span>集市 · 已选 '+Math.floor((M.decks(soloMarket.market)[0].length-6)/4)+'/6 包</span>':resume?'<span>单机已走 '+g.step+' 步</span>':'<button class="bare" data-do="library">'+text(d.label)+'　'+d.cards.length+' 张</button>')+
  (resume?'<i class="dotsep"></i><button class="bare" data-do="practice">单机新局</button>':'')+'</div></section>'+
  '</main>';
 }
-function practiceDeck(level){return level===3?AI.championDeck():R.base()}
+let practiceMode='classic';
+function practiceDeck(level){return AI.deck(level,R.composition(pref.slots[pref.active].cards))}
+const tips=[
+ '旅人会规划三路起手，先抢能赢的牌，再防你下一步收局。',
+ '枪手会估算你手里有哪些威胁，在抢分和拆路之间做取舍。',
+ '牌王会推演双方的反击，保留能改写胜负的特殊牌。',
+ '庄家会试算多种可能的手牌，设局抢路，残局算得更远。'
+];
+function practiceTip(n){
+ if(practiceMode==='market')return tips[n]+' 轮选时，电脑和你看到的牌包相同。';
+ const style=AI.scout(R.composition(pref.slots[pref.active].cards)).type;
+ const response={rush:'带小丑防 10 和 6 速攻',sweep:'分散点数防清牌',control:'多带拆牌打消耗',stack:'留小丑防同点叠牌',long:'为长局多带补给',pace:'争取快速封路'};
+ return tips[n]+' 本局带 '+practiceDeck(n).length+' 张，'+response[style]+'。';
+}
 function practice(){
  const tabs=arr(levels.length,i=>'<button data-level="'+i+'" class="tab '+(i===pref.level?'active':'')+'" aria-pressed="'+(i===pref.level)+'">'+levels[i]+'</button>');
- const deck=pref.slots[pref.active];
- openBox('单人练习','<div class="spread practice-deck">'+icon('decks')+'<strong>'+text(deck.label)+'</strong><small>'+deck.cards.length+' 张</small>'+
-  '<button class="bare" data-do="change-practice">换牌组</button></div>'+
+ const deck=pref.slots[pref.active],market=practiceMode==='market';
+ openBox('单人练习',modeTabs(practiceMode)+
+  (market?marketIntro():'<div class="spread practice-deck">'+icon('decks')+'<strong>'+text(deck.label)+'</strong><small>'+deck.cards.length+' 张</small>'+
+  '<button class="bare" data-do="change-practice">换牌组</button></div>')+
   '<div class="level-title">对手难度</div><div class="levels" aria-label="难度">'+tabs+'</div>'+
-  '<p class="practice-tip" id="practice-tip" aria-live="polite">'+tips[pref.level]+'</p>'+
-  '<div class="cluster end">'+btn('lineups','双方牌组','decks')+btn('new','开始对局','badge','primary')+'</div>',{kind:'narrow practice-setup'});
+  '<p class="practice-tip" id="practice-tip" aria-live="polite">'+practiceTip(pref.level)+'</p>'+
+  '<div class="cluster end">'+(market?'<small>不限时 · 自动保存</small>':btn('lineups','双方牌组','decks'))+
+  btn('new',market?'开始轮选':'开始对局','badge','primary')+'</div>',{kind:'narrow practice-setup'});
 }
-const tips=['旅人用标准牌组，常在几种走法之间随机挑选，适合熟悉牌效。','枪手用标准牌组，优先争取高分，也会用特殊牌打乱你的计划。','牌王用标准牌组，根据已经亮过的牌，推演你的反击和自己的下一步。','庄家用专门搭配的 30 张牌，擅长拆队、封路和残局推演。双方暗牌和抽牌顺序都保密。'];
 function difficulty(n){
  if(!Number.isInteger(n)||!levels[n])return;
  pref.level=n;savePref();
  all('[data-level]').forEach(b=>{
   let yes=Number(b.dataset.level)===n;b.classList.toggle('active',yes);b.setAttribute('aria-pressed',yes);
  });
- if($('practice-tip'))$('practice-tip').textContent=tips[n];
+ if($('practice-tip'))$('practice-tip').textContent=practiceTip(n);
 }
 // The reminder is about the selected cards, not the slot name. It runs only
 // on fresh starts, never when recovering an existing game or seat.
@@ -268,17 +285,26 @@ function defaultPrompt(index,proceed,back){
  return true;
 }
 function start(){
- const proceed=()=>{
-   if(g&&!R.over(g)){
-     confirmBox('开始新对局？','当前存档将被替换。新局使用'+levels[pref.level]+'难度和「'+text(pref.slots[pref.active].label)+'」。','开始新局',newGame);
-   }else newGame();
+ const rematch=page==='game'&&g&&R.done(g);
+ const market=rematch?g.marketFirst!=null:practiceMode==='market';
+ const begin=()=>{
+   const level=rematch?g.level:pref.level;
+   if(market){
+     startSoloMarket(level,rematch?1-g.marketFirst:undefined,rematch?1-g.starter:undefined);
+     return;
+   }
+   soloMarket=null;
+   g=R.create(pref.slots[pref.active].cards,level,Math.random,practiceDeck(level),rematch?1-g.starter:0);
+   saveMatch();enterGame(true);
  };
- if(panel.classList.contains('practice-setup')&&defaultPrompt(pref.active,proceed,practice))return;
+ const proceed=()=>{
+   if(soloMarket||g&&!R.done(g)){
+     const what=market?'公路集市':'「'+text(pref.slots[pref.active].label)+'」';
+     confirmBox('开始新对局？','当前单机进度将被替换。新局使用'+levels[pref.level]+'难度和'+what+'。','开始新局',begin);
+   }else begin();
+ };
+ if(!market&&!rematch&&defaultPrompt(pref.active,proceed,practice))return;
  proceed();
-}
-function newGame(){
- g=R.create(pref.slots[pref.active].cards,pref.level,Math.random,practiceDeck(pref.level),g?.result?(1-g.starter):0);
- saveMatch();enterGame(true);
 }
 function enterGame(fresh=false){
  navigate('game');table(fresh);
@@ -300,7 +326,8 @@ function rules(){
    label('轮到我能做什么？','出一张补一张，或弃一张补一张，也可撤掉自己一整队且不补牌。铺完首牌后，<b>所有牌都能弃，包括 J、Q、K 和小丑。</b>牌库空了不能弃换，但手牌仍能打。')+
    label('什么时候会跳过？','手牌用完就自动跳过。还有手牌时，要出牌、弃换、撤队都做不到才会跳过。比如只剩一张 J，牌库空、桌上也没数字牌。对方一旦放下数字牌，J 又能打，你就能继续。跳过不扣加时。')+
    label('双方都走不了怎么算？','三路都有归属时照常结算。若仍有待定路线，双方都无法行动时按已拿下的路数结算，领先方赢，同分为平局。未分出的路线不计分。')+
-   label('好友联机如何计时？','房主可选每步 30、60、90 秒或不限时。双方确认准备、发牌后才开始计时。每人每局有两次加时，归零自动续一整轮，可连用。用完再超时只代打当步，不判负。查看双方牌组、申请悔牌都不停表。')+
+   label('公路集市怎么玩？','每人有相同的 6 张底牌。每轮亮 5 包，两人交替选 3 包，剩余 2 包作废，下一轮换人先选。共 4 轮，每人拿 6 包，组成 30 张再洗牌。轮选不能悔牌。首局选牌和出牌的先手分别抽签，再战时都对调。')+
+   label('好友联机如何计时？','房主可选每步 30、60、90 秒或不限时。限时集市每次选包 15 秒，超时随机拿可选的一包，不扣加时。出牌计时从双方确认牌组、发牌后开始。每人每局有两次加时，归零自动续一整轮，可连用。用完再超时只代打当步，不判负。查看双方牌组、申请悔牌都不停表。')+
    label('联机可以悔牌吗？','对方行动前可申请撤回自己最后一步。对方同意后才生效，每局双方合计一次。若已补牌，把补到的牌放回牌库重新洗。已用加时不退，已结束的牌局不能撤回。')+
    label('怎样接牌？','第二张定升降，可以跳点。同花能逆向，<b>不能紧接同点牌</b>。如 ♣8、♠6、♥4 之后，可以接任意花色的 1～3，或用 ♥9 转为递增。')+
    label('如何破平手？','你领先两路，第三路双方都是 22。此时撤掉自己的第三路，对方拿下这一路，你就以 2∶1 获胜。')+
@@ -335,7 +362,7 @@ function botInit(){
   const link=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
   workBot=new Worker(link);URL.revokeObjectURL(link);
   workBot.onmessage=e=>{let [n,m]=e.data;if(pendingAI&&pendingAI.n===n){pendingAI.deliver(m);pendingAI=null}};
-  workBot.onerror=()=>{workBot.terminate();workBot=null;if(pendingAI){pendingAI.deliver(AI.choose(pendingAI.v));pendingAI=null}};
+  workBot.onerror=()=>{workBot.terminate();workBot=null;if(pendingAI){pendingAI.deliver(AI.choose(pendingAI.v,Math.random,.25));pendingAI=null}};
   return workBot;
  }catch{return null}
 }
@@ -354,7 +381,7 @@ function schedule(){
    },Math.max(0,readyAt-performance.now()));
  };
  const v=R.view(g),worker=botInit();
- if(worker){pendingAI={n,v,deliver};worker.postMessage([n,v])}else deliver(AI.choose(v));
+ if(worker){pendingAI={n,v,deliver};worker.postMessage([n,v])}else deliver(AI.choose(v,Math.random,.25));
 }
 function active(){
  return page==='game'&&g&&!R.done(g)&&!R.actor(g)&&!panel.open&&!net.busy&&!net.offline&&net.remaining()!==0;
@@ -621,10 +648,9 @@ function lineupsView(){
  const decks=setup?[pref.slots[pref.active].cards,practiceDeck(pref.level)]:g?.decks;
  const pair=net.current?net.current.lineups:decks?.map(R.composition);
  const clock=net.current?.deadline?'<small id="lineup-time" role="timer" aria-live="off"></small>':'';
- const code=setup?'<details class="rival-pack"><summary>用同一套牌挑战'+names[pref.level]+'</summary>'+
-   '<div class="code-input"><input id="export-code" readonly aria-label="电脑牌组码" value="'+R.deckCode(decks[1])+'">'+btn('copy-deck','复制','copy')+'</div>'+
-   '<small id="copy-message" role="status">在「我的牌组」中打开「牌组码」，粘贴后导入选牌。</small></details>':'';
- openBox('双方牌组'+clock,'<p class="lineup-help">只显示开局带的牌，打出或抽到后清单不变。'+(clock?'计时继续。':'')+'</p>'+
+ const code=setup?exportList('查看'+names[pref.level]+'本局的牌组码',R.deckCode(decks[1])):
+   exportList('我的集市牌组码',net.current?.myDraftCode||(g?.marketFirst!=null?R.deckCode(decks[0]):''));
+ openBox('双方牌组'+clock,'<p class="lineup-help">'+(setup?'电脑按你的公开牌组备牌，看不到你的手牌和抽牌顺序。':'只显示开局带的牌，打出或抽到后清单不变。')+(clock?'计时继续。':'')+'</p>'+
    lineupTable(pair)+code+'<div class="cluster end">'+btn('dismiss',setup?'返回练习':'返回牌桌','back','primary')+'</div>',
    {kind:'lineups-view',dismiss:setup?practice:null});
  lineupClock();
@@ -645,7 +671,7 @@ function scoreBox(){
  const row=(t,i)=>{const n=R.sum(g.board[t][i]);return '<b class="num '+(leaders[i]===t?'mint':!R.weight(n)?'invalid':'')+'">'+n+'</b>'};
  const report=R.ports.map((port,i)=>'<div class="result-row"><span>'+port+'</span>'+row(0,i)+row(1,i)+'<span class="'+(leaders[i]===0?'mint':'gold')+'">'+
   (leaders[i]<0?'未计分':leaders[i]===0?'我方':'对方')+'</span></div>').join('');
- const buttons=net.current?rematchButtons():btn('dismiss','查看牌桌')+btn('home','主菜单','home')+btn('new','再来一局','redo','primary');
+ const buttons=net.current?rematchButtons():btn('dismiss','查看牌桌')+btn('home','主菜单','home')+btn('new',g.marketFirst!=null?'重新轮选':'再来一局','redo','primary');
  const wrap='<div class="tally"><span>我方</span><strong>'+g.score[0]+' <i>∶</i> '+g.score[1]+'</strong><span>对方</span></div><div class="caption">'+explanation+'</div>'+
   '<div class="result-row header"><span>商队</span><span>我方</span><span>对方</span><span>归属</span></div>'+report+
   (net.current?matchStats():'')+'<div class="cluster end">'+buttons+'</div>';
@@ -749,9 +775,10 @@ function home(){
  menu();
 }
 function dispatch(act){
+ if(act.startsWith('market-')||act.startsWith('mode-')){marketAction(act);return}
  switch(act){
   case 'home':home();break;
-  case 'practice':practice();break;
+  case 'practice':practiceMode='classic';practice();break;
   case 'rules':rules();break;
   case 'library':library();break;
   case 'settings':settings();break;
@@ -765,7 +792,7 @@ function dispatch(act){
    break;
   case 'theme':toggleSetting('night');break;
   case 'new':start();break;
-  case 'resume':enterGame();break;
+  case 'resume':if(soloMarket)resumeMarket();else enterGame();break;
   case 'dismiss':dismiss();break;
   case 'accept':{const cb=confirmAction;confirmAction=null;closeBox(true);if(cb)cb();break}
   case 'journal':journal();break;
@@ -821,6 +848,7 @@ document.addEventListener('keydown',e=>{
   else if(page==='game')settings();
   return;
  }
+ if(page==='market'&&/^[1-5]$/.test(e.key))one('[data-do="market-lot-'+(+e.key-1)+'"]')?.click();
  if(active()&&e.key>='1'&&e.key<='8'&&e.key.length===1)select(g.hand[0][Number(e.key)-1]);
  if(page==='home'&&e.key==='Enter'&&!e.target.closest('button'))one('.launch').click();
 });
@@ -918,7 +946,7 @@ function fillExample(which){
    AI.championDeck();
  field.value=R.deckCode(cards);
  field.dispatchEvent(new Event('input'));
- $('import-message').textContent=(which==='six'?'10 × 8、6 × 6、J × 8、K × 8。':'庄家同款，共 30 张。')+'点「导入选牌」可先检查牌组。';
+ $('import-message').textContent=(which==='six'?'10 × 8、6 × 6、J × 8、K × 8。':'庄家对阵默认牌组时使用的 30 张牌。')+'点「导入选牌」可先检查牌组。';
 }
 function deckTransfer(){
  const deck=[...draft.ids],code=R.deckCode(deck);
@@ -928,7 +956,7 @@ function deckTransfer(){
    '<small>当前选择还不能生成牌组码。'+text(R.checkDeck(deck))+'。</small>')+
   '<small id="copy-message" role="status">牌组码只包含选中的牌，可以发给朋友，或带到其他设备使用。</small>'+
   '<div class="or">导入到第 '+(draft.index+1)+' 套</div>'+
-  '<div class="example-packs"><small>试用牌组</small>'+btn('sample-six','10 · 6 · J · K')+btn('sample-boss','庄家同款')+'</div>'+
+  '<div class="example-packs"><small>试用牌组</small>'+btn('sample-six','10 · 6 · J · K')+btn('sample-boss','庄家基础牌组')+'</div>'+
   '<input aria-label="导入牌组码" id="import-code" placeholder="在此粘贴 CV1 开头的牌组码" autocomplete="off" spellcheck="false" maxlength="128">'+
   '<small id="import-message" role="status">仅替换编辑中的选牌。点「保存并使用」才会写入本机。</small>'+
   '<div class="cluster end">'+btn('dismiss','返回')+'<button data-do="import-deck" class="btn primary" disabled>导入选牌</button></div></div>';

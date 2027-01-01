@@ -80,7 +80,7 @@ function makeRoomClient(events){
    const idle=Date.now()-lastChange;
    // Slow idle rooms without delaying a submitted move. Visibility and
    // network recovery still trigger an immediate synchronization.
-   const normal=document.hidden?12000:idle>300000?6500:waiting?(idle>60000?2500:950):3200;
+   const normal=document.hidden?12000:current.market?850:idle>300000?6500:waiting?(idle>60000?2500:950):3200;
    const left=remaining();
    const due=left==null?normal:Math.min(normal,Math.max(180,left+80));
    timer=setTimeout(sync,delay??(failures?Math.min(12000,900*2**failures):due));
@@ -130,13 +130,17 @@ function makeRoomClient(events){
      if(myEpoch===epoch){polling=false;schedule()}
    }
  }
- async function enter(action,{code,name,deck,turnSeconds}={}){
+ async function describe(code){
+   const x=await request({action:'info',code},token());
+   return {mode:x.mode||'classic',turnSeconds:x.turnSeconds||0};
+ }
+ async function enter(action,{code,name,deck,turnSeconds,mode='classic'}={}){
    if(current||busy)return;
    const saved=code&&getSeats().find(s=>s.code===code);
    if(action==='state'&&!saved)throw onlineError(403,'请使用之前入座的浏览器。');
    const myEpoch=++epoch;
    busy=true;
-   const draft=action==='create'?JSON.stringify([name,deck,turnSeconds]):null;
+   const draft=action==='create'?JSON.stringify([name,deck,turnSeconds,mode]):null;
    // Reuse the key when a creation response was lost. The server can then
    // return the already-created room instead of leaving an empty one behind.
    const key=saved?saved.secret:draft&&retryCreate?.draft===draft?retryCreate.key:token();
@@ -147,7 +151,7 @@ function makeRoomClient(events){
      // server reserves the seat but before the first response reaches us.
      secret=key;
      if(action==='join')remember({code,expires:Date.now()+86400000,pending:true});
-     const data=await request({action,code,name,deck,...(action==='create'?{turnSeconds}:{})},key);
+     const data=await request({action,code,name,deck,mode,...(action==='create'?{turnSeconds}:{})},key);
      if(myEpoch!==epoch)return;
      busy=false;
      retryCreate=null;
@@ -186,6 +190,6 @@ function makeRoomClient(events){
  window.addEventListener('online',sync);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
  window.addEventListener('pageshow',sync);
- return {parseCode,format,inviteUrl,enter,send,sync,remaining,serverTime,disconnect,fallback,getSeats,setLink,
+ return {parseCode,format,inviteUrl,describe,enter,send,sync,remaining,serverTime,disconnect,fallback,getSeats,setLink,
    get current(){return current},get busy(){return busy},get offline(){return failures>0}};
 }

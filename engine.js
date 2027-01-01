@@ -241,12 +241,17 @@ function makeRules(){
  // Replaying them prevents forged scores, damaged hands and stale rule versions.
  function save(g){
    return {version:3,level:g.level,starter:g.starter,decks:g.decks,
+     ...(g.marketFirst!=null?{marketFirst:g.marketFirst}:{}),
      history:g.history.map(({kind,id,t,i,k})=>({kind,id,t,i,k}))};
  }
  function restore(data){
    if(!data||data.version!==3||!Array.isArray(data.history)||data.history.length>pool.length*4)return null;
    try{
      let g=fromOrders(data.decks,data.level,data.starter);
+     if(data.marketFirst!=null){
+       if(![0,1].includes(data.marketFirst)||g.decks.some(d=>d.length!==30||countNumbers(d)!==23)||new Set(g.decks.flat()).size!==60)return null;
+       g.marketFirst=data.marketFirst;
+     }
      for(const m of data.history)g=play(g,m);
      return g;
    }catch{return null}

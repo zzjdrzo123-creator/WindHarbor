@@ -29,10 +29,41 @@ async function setup(mobile=false){
   p.on('pageerror',e=>errors.push(e.message));
   return p;
 }
+async function practiceLineups(url){
+  const p=await setup(true);
+  await p.goto(url);
+  await click(p,'practice');
+  await p.locator('[data-level="3"]').click();
+  await click(p,'new');
+  await click(p,'build-first');
+  await p.locator('[data-slot="1"]').click();
+  await click(p,'deck-code');
+  await click(p,'sample-six');
+  const mine=R.readDeckCode(await p.inputValue('#import-code'));
+  assert.ok(mine&&mine.length===30);
+  await click(p,'import-deck');
+  await click(p,'useDeck');
+  await p.waitForSelector('.practice-setup');
+  const pair=[R.deckCode(mine),R.deckCode(bot.deck(3,R.composition(mine)))];
+  assert.notEqual(pair[1],R.deckCode(bot.championDeck()));
+  await click(p,'lineups');
+  assert.equal(await p.inputValue('#export-code'),pair[1]);
+  const lineups=await p.locator('dialog[open] .lineups').innerText();
+  await click(p,'dismiss');
+  await click(p,'new');
+  await playOpeningCard(p);
+  await p.waitForFunction(()=>g?.step===2&&active());
+  assert.deepEqual(await p.evaluate(()=>g.decks.map(R.deckCode)),pair);
+  await click(p,'lineups');
+  assert.equal(await p.locator('dialog[open] .lineups').innerText(),lineups);
+  await p.context().close();
+  console.log('更换玩家牌组、自动备牌、赛前预览与开局锁定通过。');
+}
 try{
   app.listen(0,'127.0.0.1');
   await once(app,'listening');
   const url='http://127.0.0.1:'+app.address().port+'/';
+  await practiceLineups(url);
   const [host,guest,other]=await Promise.all([setup(),setup(true),setup()]);
   const players=[host,guest];
   await host.goto(url);

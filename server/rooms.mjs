@@ -1,4 +1,5 @@
 import makeBot from '../ai.js';
+import makeMarket from '../market.js';
 // Both Node and the hosted Worker use this handler. All state transitions
 // run on the server and every response is projected for exactly one seat.
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -56,13 +57,21 @@ async function readInput(req){
   requireRoom(data&&typeof data==='object'&&!Array.isArray(data),400,'请求格式错误。');
   return {data,hash:await fingerprint('caravan:seat:'+auth)};
 }
-function player(R,data,seat){
-  const err=R.checkDeck(data.deck);
+function player(R,data,seat,mode){
+  const deck=mode==='market'?null:data.deck;
+  const err=mode==='market'?'':R.checkDeck(deck);
   requireRoom(!err,400,err);
   requireRoom(typeof data.name==='string'&&data.name.length<=40,400,'请检查昵称。');
   const name=data.name.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069<>]/g,'').trim();
   requireRoom(Array.from(name).length<=12,400,'昵称最多 12 个字。');
-  return {name:name||(seat?'来客':'房主'),deck:data.deck};
+  return {name:name||(seat?'来客':'房主'),deck};
+}
+function stage(r){
+  if(r.game)return r.game.result?'finished':'playing';
+  if(!r.players[1])return 'waiting';
+  if(r.market)return 'draft';
+  if(r.mode==='market'&&!r.players[0].deck)return 'brief';
+  return 'review';
 }
 function responseFor(R,row,r,seat,now){
   const lastSeen=seat?row.seen_host:row.seen_guest;
@@ -70,22 +79,51 @@ function responseFor(R,row,r,seat,now){
     peerOnline:!!lastSeen&&now-lastSeen<35000};
   if(!r)return json({...meta,unchanged:true});
   const order=[seat,1-seat];
-  return json({...meta,seat,number:r.number,turnSeconds:r.turnSeconds||0,deadline:r.deadline||null,
-    // The immutable selections are committed before either player sees
-    // their opponent's composition. Never send a pack ID or draw order.
-    lineups:order.map(p=>r.players[p]?R.composition(r.players[p].deck):null),
+  return json({...meta,seat,mode:r.mode||'classic',stage:stage(r),
+    market:r.market?makeMarket(R).view(r.market,seat):null,
+    number:r.number,turnSeconds:r.turnSeconds||0,deadline:r.deadline||null,
+    // Share only fixed counts. A seat may also export its own draft as an
+    // order-independent bit set, regardless of how many cards were played.
+    ...(r.mode==='market'&&r.players[seat].deck?{myDraftCode:R.deckCode(r.players[seat].deck)}:{}),
+    ...(r.lastLot?{lastLot:{...r.lastLot,p:r.lastLot.p^seat}}:{}),
+    lineups:order.map(p=>r.players[p]?.deck?R.composition(r.players[p].deck):null),
     names:order.map(p=>r.players[p]?.name||''),wins:order.map(p=>r.wins[p]),
     extensions:r.turnSeconds&&r.game?order.map(p=>r.extensions?.[p]??2):null,
-    undo:undoView(R,r,seat),requests:order.map(p=>r.requests[p]),deckSize:r.players[seat].deck.length,
+    undo:undoView(R,r,seat),requests:order.map(p=>r.requests[p]),deckSize:r.players[seat].deck?.length??0,
     game:r.game?R.project(r.game,seat):null});
 }
 function begin(R,r,rng){
-  const starter=r.game?(r.game.starter^1):Math.floor(rng()*2);
+  const previous=r.game?.starter??r.previousStarter;
+  const starter=previous==null?Math.floor(rng()*2):previous^1;
+  delete r.previousStarter;delete r.lastLot;
   r.number++;
   r.game=R.create(r.players[0].deck,1,rng,r.players[1].deck,starter);
   r.requests=[false,false];
   r.extensions=r.turnSeconds?[2,2]:null;
   r.undo={};
+}
+function beginMarket(R,r,rng){
+  // Select the first picker independently of who will play first.
+  if(r.game)r.previousStarter=r.game.starter;
+  r.marketFirst=r.marketFirst==null?Math.floor(rng()*2):r.marketFirst^1;
+  r.market=makeMarket(R).create(rng,r.marketFirst);
+  for(const player of r.players)player.deck=null;
+  r.game=null;r.requests=[false,false];r.extensions=null;r.undo={};
+}
+function takePack(R,r,seat,index,automatic=false){
+  const M=makeMarket(R);
+  requireRoom(r.market&&M.actor(r.market)===seat,409,'当前还没轮到你选牌。');
+  requireRoom(M.available(r.market).includes(index),422,'这包牌不能选。');
+  r.market=M.pick(r.market,seat,index,automatic);
+  if(M.done(r.market)){
+    const decks=M.decks(r.market);
+    r.lastLot={p:seat,number:index+1,automatic,cards:r.market.stalls[3][index].map(id=>R.title(R.pool[id])).join(' ')};
+    r.players.forEach((x,i)=>{x.deck=decks[i]});
+    // Only the two confirmed 30-card lists are needed after selection.
+    delete r.market;
+    delete r.voteFloor;
+    r.requests=[false,false];
+  }
 }
 // The two seats share one accepted takeback per deal. The last action
 // belongs to its author even when the server stepped in at the deadline.
@@ -126,7 +164,8 @@ function recordWin(r){
 // Players vote independently. Accept a response concurrent with the other
 // seat, but never replay a stale vote after this seat cancelled or a new deal began.
 function vote(R,r,seat,data,revision){
-  if(data.action==='ready')requireRoom(!r.game&&r.players[1],409,'请在双方入座后、发牌前确认准备。');
+  if(data.action==='draft-ready')requireRoom(stage(r)==='brief',409,'当前不在轮选准备阶段。');
+  else if(data.action==='ready')requireRoom(stage(r)==='review',409,'请先入座并核对双方牌组。');
   else requireRoom(r.game&&R.done(r.game),409,'请先完成本局。');
   requireRoom(typeof data.ready==='boolean',400,'请确认是否准备。');
   r.voteFloor??=[revision,revision];
@@ -136,13 +175,15 @@ function vote(R,r,seat,data,revision){
   r.requests[seat]=data.ready;
   if(r.requests.every(Boolean)){
     delete r.voteFloor;
-    begin(R,r,dice());
+    if(r.mode==='market'&&data.action!=='ready')beginMarket(R,r,dice());
+    else begin(R,r,dice());
   }
 }
 function prepareWrite(row,r,seat,now,keepClock=false){
   row.revision++;
   if(!keepClock){
-    r.deadline=r.turnSeconds&&r.game&&!r.game.result?now+r.turnSeconds*1000:null;
+    const period=r.market?(r.turnSeconds?15:0):r.game&&!r.game.result?r.turnSeconds:0;
+    r.deadline=period?now+period*1000:null;
     r.turnRevision=row.revision;
   }
   row.expires=now+TTL;
@@ -150,6 +191,7 @@ function prepareWrite(row,r,seat,now,keepClock=false){
   row.payload=JSON.stringify(r);
 }
 function transition(R,r,seat,data,rng){
+  if(data.action==='pick')return takePack(R,r,seat,data.index);
   const game=r.game;
   requireRoom(game,409,'还在等待双方准备。');
   requireRoom(!R.done(game),409,'本局已结束。');
@@ -190,7 +232,7 @@ function extendTurn(R,r,now){
 function playExpiredTurn(R,r){
   if(r.undo?.usedBy==null)r.undo={};
   const view=R.view(r.game);
-  const move=makeBot(R).choose({...view,level:1},()=>0.5);
+  const move=makeBot(R).automatic(view);
   const next=R.play(r.game,move);
   const last={...next.last,automatic:true};
   next.last=last;
@@ -202,22 +244,24 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
   try{
     const {data,hash}=await readInput(req);
     const {action,code}=data;
-    const voting=action==='ready'||action==='rematch';
-    requireRoom(['create','join','ready','state','play','resign','rematch','close','undo-request','undo-answer'].includes(action),400,'未知操作。');
-    if(action==='create'||action==='join'){
+    const voting=action==='ready'||action==='rematch'||action==='draft-ready';
+    requireRoom(['create','join','info','draft-ready','pick','ready','state','play','resign','rematch','close','undo-request','undo-answer'].includes(action),400,'未知操作。');
+    if(action==='create'||action==='join'||action==='info'){
       // Short-lived per-minute digests only. Never store an IP address.
       const minute=Math.floor(now/60000);
       const bucket=await fingerprint('caravan:rate:'+minute+':'+action+':'+clientAddress);
       requireRoom(await store.allow(bucket,(minute+1)*60000,action==='create'?18:48),429,'操作太频繁，请稍后再试。');
     }
     if(action==='create'){
-      const host=player(R,data,0);
+      const mode=data.mode===undefined?'classic':data.mode;
+      requireRoom(['classic','market'].includes(mode),400,'请选择标准对局或公路集市。');
+      const host=player(R,data,0,mode);
       const turnSeconds=data.turnSeconds===undefined?60:data.turnSeconds;
       requireRoom([0,30,60,90].includes(turnSeconds),400,'每步用时请选择 30、60、90 秒或不限时。');
       await store.clean(now);
       const prior=await store.byHost(hash);
       if(prior)return responseFor(R,prior,JSON.parse(prior.payload),0,now);
-      const fresh={turnSeconds,deadline:null,players:[host,null],number:0,wins:[0,0],game:null,requests:[false,false]};
+      const fresh={mode,turnSeconds,deadline:null,players:[host,null],number:0,wins:[0,0],game:null,requests:[false,false]};
       for(let i=0;i<3;i++){
         const row={code:invite(),revision:1,host:hash,guest:null,seen_host:now,seen_guest:0,expires:now+TTL,payload:JSON.stringify(fresh)};
         if(await store.insert(row))return responseFor(R,row,fresh,0,now);
@@ -236,19 +280,25 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
     let seat=hash===row.host?0:hash===row.guest?1:-1;
     const r=row.payload?JSON.parse(row.payload):null;
     const expected=row.revision;
-    const expired=!!(seat>=0&&r?.turnSeconds&&r.deadline&&r.deadline<=now&&r.game&&!R.done(r.game));
-    const extended=expired&&extendTurn(R,r,now);
+    // This public preview cannot reserve a seat or advance the clock.
+    if(action==='info')return json({code,revision:expected,mode:r.mode||'classic',turnSeconds:r.turnSeconds||0});
+    const expired=!!(seat>=0&&r?.turnSeconds&&r.deadline&&r.deadline<=now&&(r.market||r.game&&!R.done(r.game)));
+    const extended=expired&&!r.market&&extendTurn(R,r,now);
     const automatic=expired&&!extended;
     if(action==='join'&&seat<0){
       requireRoom(!row.guest,409,'两位玩家都已入座。请使用原浏览器重进或创建新房间。');
+      requireRoom((data.mode??'classic')===(r.mode||'classic'),409,'房间玩法不符，请重新核对邀请。');
       seat=1;
       row.guest=hash;
-      r.players[1]=player(R,data,1);
+      r.players[1]=player(R,data,1,r.mode);
       // Commit both selections now. Only the two ready votes can start play.
     }else if(automatic){
       // A late play cannot be applied to the new turn. Return the actual
       // state to its sender just as we would for a state poll.
-      playExpiredTurn(R,r);
+      if(r.market){
+        const M=makeMarket(R),free=M.available(r.market),rng=dice();
+        takePack(R,r,M.actor(r.market),free[Math.floor(rng()*free.length)],true);
+      }else playExpiredTurn(R,r);
     }else if(extended&&(action==='state'||action==='join')){
       // Persist the extended clock without touching the board.
     }else{
@@ -279,7 +329,7 @@ export async function handleRoom(req,R,store,clientAddress='local',now=Date.now(
         const latest=await store.get(code);
         if(latest&&latest.expires>now&&hash===(seat?latest.guest:latest.host)){
           const saved=JSON.parse(latest.payload);
-          if(saved.game&&!R.done(saved.game)||saved.requests[seat]===data.ready)
+          if(saved.market||saved.game&&!R.done(saved.game)||saved.requests[seat]===data.ready)
             return responseFor(R,latest,saved,seat,now);
           const prior=latest.revision;
           vote(R,saved,seat,data,prior);

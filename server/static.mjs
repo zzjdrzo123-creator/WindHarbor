@@ -15,6 +15,9 @@ export const publicFiles={
   'engine.js':'text/javascript; charset=utf-8',
   'art.js':'text/javascript; charset=utf-8',
   'ai.js':'text/javascript; charset=utf-8',
+  'market.js':'text/javascript; charset=utf-8',
+  'market-ui.js':'text/javascript; charset=utf-8',
+  'market.css':'text/css; charset=utf-8',
   'game.js':'text/javascript; charset=utf-8',
   'online.js':'text/javascript; charset=utf-8',
   'rooms-ui.js':'text/javascript; charset=utf-8',
@@ -25,7 +28,7 @@ export const publicFiles={
 export function staticResponse(req,read){
   const path=new URL(req.url).pathname;
   const file=path==='/'?'index.html':path.slice(1);
-  if(path==='/api/health')return Response.json({ok:true,protocol:4},{headers:{'Cache-Control':'no-store'}});
+  if(path==='/api/health')return Response.json({ok:true,protocol:5},{headers:{'Cache-Control':'no-store'}});
   if(!['GET','HEAD'].includes(req.method))return new Response('Method not allowed',{status:405});
   if(!Object.hasOwn(publicFiles,file))return new Response('Not found',{status:404});
   const type=publicFiles[file];
