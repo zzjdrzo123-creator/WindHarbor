@@ -6,10 +6,12 @@ import {chromium} from 'playwright-core';
 import {localServer} from '../server/local.mjs';
 import {R,random} from './support.mjs';
 import makeBot from '../ai.js';
+import makeRivals from '../rivals.js';
 
 const app=localServer(':memory:');
 const browser=await chromium.launch({headless:true});
 const errors=[],rng=random(923),bot=makeBot(R);
+const rivals=makeRivals(R,bot);
 const click=(page,action)=>page.locator('[data-do="'+action+'"]').first().click();
 const seated=(page,n)=>page.waitForFunction(n=>net.current?.game&&net.current.number===n&&document.body.dataset.page==='game',n);
 async function playOpeningCard(page){
@@ -44,9 +46,18 @@ async function practiceLineups(url){
   await click(p,'import-deck');
   await click(p,'useDeck');
   await p.waitForSelector('.practice-setup');
-  const pair=[R.deckCode(mine),R.deckCode(bot.deck(3,R.composition(mine)))];
-  assert.notEqual(pair[1],R.deckCode(bot.championDeck()));
+  const offered=rivals.options(3,R.composition(mine)).map(x=>R.deckCode(x.cards));
   await click(p,'lineups');
+  const pair=[R.deckCode(mine),await p.inputValue('#export-code')];
+  assert.ok(offered.includes(pair[1]));
+  await click(p,'dismiss');
+  await p.locator('[data-level="0"]').click();
+  await p.locator('[data-level="3"]').click();
+  await click(p,'mode-market');await click(p,'mode-classic');
+  await click(p,'lineups');
+  assert.equal(await p.inputValue('#export-code'),pair[1]);
+  await p.reload();
+  await click(p,'practice');await click(p,'lineups');
   assert.equal(await p.inputValue('#export-code'),pair[1]);
   const lineups=await p.locator('dialog[open] .lineups').innerText();
   await click(p,'dismiss');
@@ -56,8 +67,46 @@ async function practiceLineups(url){
   assert.deepEqual(await p.evaluate(()=>g.decks.map(R.deckCode)),pair);
   await click(p,'lineups');
   assert.equal(await p.locator('dialog[open] .lineups').innerText(),lineups);
+  await click(p,'dismiss');await click(p,'home');
+  // Changing the active slot in the lobby must not replace a saved
+  // game's decks, including when rematching from that save's results.
+  await click(p,'library');await p.locator('[data-slot="2"]').click();
+  await click(p,'deck-code');await click(p,'sample-attack');
+  const edited=await p.inputValue('#import-code');
+  assert.equal(await p.evaluate(()=>R.deckCode(pref.slots[pref.active].cards)),pair[0]);
+  await click(p,'import-deck');
+  assert.equal(await p.evaluate(()=>R.deckCode(pref.slots[pref.active].cards)),pair[0]);
+  await click(p,'useDeck');
+  await p.reload();await click(p,'resume');
+  assert.equal(await p.evaluate(()=>R.deckCode(pref.slots[pref.active].cards)),edited);
+  assert.deepEqual(await p.evaluate(()=>g.decks.map(R.deckCode)),pair);
+  // Skip display delays using the normal legal timeout policy. The
+  // preview, back button and rematch are driven by actual browser clicks.
+  const used=[pair[1]];
+  for(let i=0;i<4;i++){
+    await p.waitForFunction(()=>active());
+    await p.evaluate(()=>{
+      stopped();
+      while(!R.done(g))g=R.play(g,AI.automatic(R.view(g)));
+      enterGame();
+    });
+    await click(p,'next-lineups');
+    const next=await p.inputValue('#export-code');
+    assert.ok(offered.includes(next)&&used.at(-1)!==next);
+    await click(p,'dismiss');
+    if(i%2)await click(p,'next-lineups');
+    await click(p,'new');
+    await p.waitForFunction(()=>!R.done(g));
+    assert.deepEqual(await p.evaluate(()=>[...g.decks.map(R.deckCode),g.starter]),[pair[0],next,1-i%2]);
+    used.push(next);
+  }
+  assert.equal(new Set(used.slice(0,4)).size,4);
+  await click(p,'home');await click(p,'practice');await click(p,'lineups');
+  assert.equal(await p.evaluate(()=>R.deckCode(pref.slots[pref.active].cards)),edited);
+  const next=await p.inputValue('#export-code');
+  assert.ok(rivals.options(3,R.composition(R.readDeckCode(edited))).some(x=>R.deckCode(x.cards)===next));
   await p.context().close();
-  console.log('更换玩家牌组、自动备牌、赛前预览与开局锁定通过。');
+  console.log('更换玩家牌组、预览、刷新读档、四局轮换、下局核对及再战换先通过。');
 }
 try{
   app.listen(0,'127.0.0.1');
@@ -71,7 +120,8 @@ try{
   await click(host,'practice');
   await host.locator('[data-level="3"]').click();
   await click(host,'lineups');
-  assert.equal(await host.inputValue('#export-code'),R.deckCode(bot.championDeck()));
+  const preview=await host.inputValue('#export-code');
+  assert.ok(rivals.options(3,R.composition(R.base())).some(x=>R.deckCode(x.cards)===preview));
   await click(host,'dismiss');
   await click(host,'new');
   await click(host,'build-first');
@@ -82,6 +132,7 @@ try{
   await playOpeningCard(host);
   await host.waitForFunction(()=>g.step===2);
   assert.equal(await host.evaluate(()=>g.level===3&&g.hand[1].length===7),true);
+  assert.equal(await host.evaluate(()=>R.deckCode(g.decks[1])),preview);
   await click(host,'home');
   const save=await host.evaluate(()=>localStorage.getItem('caravan.game.v3'));
   assert.ok(save);
@@ -99,6 +150,13 @@ try{
   assert.equal(await guest.locator('#size').innerText(),'30');
   await guest.locator('[data-slot="1"]').tap();
   await click(guest,'deck-code');
+  await click(guest,'sample-attack');
+  assert.equal(await guest.inputValue('#import-code'),'CV1-00000FFFF-FF0F30000-CDCDDF3CF-D8');
+  await click(guest,'sample-balanced');
+  assert.equal(await guest.inputValue('#import-code'),'CV1-00000FFFF-FF0F30000-CDDCDD3CF-A7');
+  await click(guest,'sample-wide');
+  assert.equal(await guest.inputValue('#import-code'),'CV1-00007FFFF-FF0F30000-44CCCD3CF-4D');
+  assert.equal(await guest.locator('.example-packs [aria-pressed=true]').count(),1);
   await click(guest,'sample-boss');
   assert.equal(await guest.inputValue('#import-code'),R.deckCode(bot.championDeck()));
   await click(guest,'sample-six');

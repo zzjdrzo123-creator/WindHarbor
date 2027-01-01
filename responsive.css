@@ -232,8 +232,6 @@ body[data-page=home] {overflow-y:auto}
 /* Let compact screens keep deck transfer and the handbook in one row. */
 .editor-nav .btn:has(.wide-word){gap:0}
 .editor-nav .btn:has(.wide-word) .ico{margin-right:.45em}
-.deck-transfer .code-input input{font-family:monospace}
-.deck-transfer .code-input button{padding-inline:.8rem}
 @media(max-width:479px){
  .editor-nav .wide-word {display:none}
  .editor-nav .btn {padding:.55rem .46rem}

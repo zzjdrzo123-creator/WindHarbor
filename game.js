@@ -241,7 +241,17 @@ function menu(){
  '</main>';
 }
 let practiceMode='classic';
-function practiceDeck(level){return AI.deck(level,R.composition(pref.slots[pref.active].cards))}
+const rivals=makeRivals(R,AI);
+const rotation=rivals.rotation(read('caravan.rivals.v1'),v=>store('caravan.rivals.v1',v));
+function rivalPreview(level,cards=pref.slots[pref.active].cards){
+ const hist=R.composition(cards);
+ // A standard 6.0 save may predate the rotation. Avoid immediately
+ // repeating it when seeding a new schedule for this same line-up.
+ const last=g?.decks&&g.marketFirst==null&&g.level===level&&
+   R.composition(g.decks[0]).join('')===hist.join('')?
+   rivals.identify(level,hist,g.decks[1])?.id:null;
+ return rotation.preview(level,hist,last);
+}
 const tips=[
  '旅人会规划三路起手，先抢能赢的牌，再防你下一步收局。',
  '枪手会估算你手里有哪些威胁，在抢分和拆路之间做取舍。',
@@ -250,9 +260,9 @@ const tips=[
 ];
 function practiceTip(n){
  if(practiceMode==='market')return tips[n]+' 轮选时，电脑和你看到的牌包相同。';
- const style=AI.scout(R.composition(pref.slots[pref.active].cards)).type;
- const response={rush:'带小丑防 10 和 6 速攻',sweep:'分散点数防清牌',control:'多带拆牌打消耗',stack:'留小丑防同点叠牌',long:'为长局多带补给',pace:'争取快速封路'};
- return tips[n]+' 本局带 '+practiceDeck(n).length+' 张，'+response[style]+'。';
+ const plan=rivalPreview(n);
+ return '<span class="rival-plan"><b>'+names[n]+' · '+plan.name+'</b>'+
+   '<small>'+plan.cards.length+' 张 · '+plan.count+' 套轮换</small></span>'+plan.hint+tips[n];
 }
 function practice(){
  const tabs=arr(levels.length,i=>'<button data-level="'+i+'" class="tab '+(i===pref.level?'active':'')+'" aria-pressed="'+(i===pref.level)+'">'+levels[i]+'</button>');
@@ -271,7 +281,7 @@ function difficulty(n){
  all('[data-level]').forEach(b=>{
   let yes=Number(b.dataset.level)===n;b.classList.toggle('active',yes);b.setAttribute('aria-pressed',yes);
  });
- if($('practice-tip'))$('practice-tip').textContent=practiceTip(n);
+ if($('practice-tip'))$('practice-tip').innerHTML=practiceTip(n);
 }
 // The reminder is about the selected cards, not the slot name. It runs only
 // on fresh starts, never when recovering an existing game or seat.
@@ -294,7 +304,12 @@ function start(){
      return;
    }
    soloMarket=null;
-   g=R.create(pref.slots[pref.active].cards,level,Math.random,practiceDeck(level),rematch?1-g.starter:0);
+   // A rematch keeps the player's locked cards even after editing a
+   // different slot in the lobby. The rematch gets a fresh shuffle.
+   const cards=rematch?g.decks[0].slice().sort(by):pref.slots[pref.active].cards;
+   const plan=rivalPreview(level,cards);
+   g=R.create(cards,level,Math.random,plan.cards,rematch?1-g.starter:0);
+   rotation.played(level,R.composition(cards),plan.id);
    saveMatch();enterGame(true);
  };
  const proceed=()=>{
@@ -643,16 +658,24 @@ function lineupClock(){
  if(clock.textContent!==label)clock.textContent=label;
  clock.classList.toggle('urgent',secs<=10);
 }
-function lineupsView(){
- const setup=page==='home';
- const decks=setup?[pref.slots[pref.active].cards,practiceDeck(pref.level)]:g?.decks;
+function lineupsView(next=false){
+ if(next&&(net.current||page!=='game'||!g||!R.done(g)||g.marketFirst!=null))return;
+ const setup=page==='home',preview=setup||next;
+ const level=setup?pref.level:g.level;
+ const mine=setup?pref.slots[pref.active].cards:g?.decks?.[0];
+ const plan=preview?rivalPreview(level,mine):!net.current&&g.marketFirst==null?
+   rivals.identify(level,R.composition(mine),g.decks[1]):null;
+ const decks=preview?[mine,plan.cards]:g?.decks;
  const pair=net.current?net.current.lineups:decks?.map(R.composition);
  const clock=net.current?.deadline?'<small id="lineup-time" role="timer" aria-live="off"></small>':'';
- const code=setup?exportList('查看'+names[pref.level]+'本局的牌组码',R.deckCode(decks[1])):
+ const code=preview?exportList('查看'+names[level]+(next?'下局':'本局')+'的牌组码',R.deckCode(decks[1])):
    exportList('我的集市牌组码',net.current?.myDraftCode||(g?.marketFirst!=null?R.deckCode(decks[0]):''));
- openBox('双方牌组'+clock,'<p class="lineup-help">'+(setup?'电脑按你的公开牌组备牌，看不到你的手牌和抽牌顺序。':'只显示开局带的牌，打出或抽到后清单不变。')+(clock?'计时继续。':'')+'</p>'+
-   lineupTable(pair)+code+'<div class="cluster end">'+btn('dismiss',setup?'返回练习':'返回牌桌','back','primary')+'</div>',
-   {kind:'lineups-view',dismiss:setup?practice:null});
+ const sub=plan?'<b class="gold">'+names[level]+' · '+plan.name+'</b>　':'';
+ const note=preview?'按公开牌组备牌，不看手牌。':'只显示开局带的牌，打出或抽到后清单不变。';
+ const back=btn('dismiss',next?'返回结算':setup?'返回练习':'返回牌桌','back',next?'':'primary');
+ openBox((next?'下局双方牌组':'双方牌组')+clock,'<p class="lineup-help">'+sub+note+(clock?'计时继续。':'')+'</p>'+
+   lineupTable(pair)+code+'<div class="cluster end">'+back+(next?btn('new','再来一局','redo','primary'):'')+'</div>',
+   {kind:plan?'lineups-view with-plan':'lineups-view',dismiss:next?scoreBox:setup?practice:null});
  lineupClock();
 }
 function resultHeading(winner){
@@ -672,9 +695,12 @@ function scoreBox(){
  const report=R.ports.map((port,i)=>'<div class="result-row"><span>'+port+'</span>'+row(0,i)+row(1,i)+'<span class="'+(leaders[i]===0?'mint':'gold')+'">'+
   (leaders[i]<0?'未计分':leaders[i]===0?'我方':'对方')+'</span></div>').join('');
  const buttons=net.current?rematchButtons():btn('dismiss','查看牌桌')+btn('home','主菜单','home')+btn('new',g.marketFirst!=null?'重新轮选':'再来一局','redo','primary');
+ const next=!net.current&&g.marketFirst==null?rivalPreview(g.level,g.decks[0]):null;
+ const offer=next?'<button type="button" class="rival-next" data-do="next-lineups">'+
+   '<span>下局对手　<b>'+next.name+'</b> · '+next.cards.length+' 张</span><span>下局牌组'+icon('arrow')+'</span></button>':'';
  const wrap='<div class="tally"><span>我方</span><strong>'+g.score[0]+' <i>∶</i> '+g.score[1]+'</strong><span>对方</span></div><div class="caption">'+explanation+'</div>'+
   '<div class="result-row header"><span>商队</span><span>我方</span><span>对方</span><span>归属</span></div>'+report+
-  (net.current?matchStats():'')+'<div class="cluster end">'+buttons+'</div>';
+  (net.current?matchStats():offer)+'<div class="cluster end">'+buttons+'</div>';
  openBox(title,wrap,{kind:'results'});
  panel.classList.toggle('victory',winner===0);
  panel.classList.toggle('drawn',winner===null);
@@ -797,6 +823,7 @@ function dispatch(act){
   case 'accept':{const cb=confirmAction;confirmAction=null;closeBox(true);if(cb)cb();break}
   case 'journal':journal();break;
   case 'lineups':lineupsView();break;
+  case 'next-lineups':lineupsView(true);break;
   case 'copy-deck':copyDeck();break;
   case 'change-practice':library(pref.active,practice);break;
   case 'use-default':
@@ -941,34 +968,38 @@ function editClick(el){
 function fillExample(which){
  const field=$('import-code');
  if(!field)return;
- const cards=which==='six'?
-   R.pool.filter(c=>[10,11,13].includes(c.r)).map(c=>c.id).concat(R.pool.filter(c=>c.r===6).slice(0,6).map(c=>c.id)):
-   AI.championDeck();
- field.value=R.deckCode(cards);
+ const sample=rivals.samples.find(x=>x.id===which);
+ if(!sample)return;
+ field.value=R.deckCode(sample.cards);
  field.dispatchEvent(new Event('input'));
- $('import-message').textContent=(which==='six'?'10 × 8、6 × 6、J × 8、K × 8。':'庄家对阵默认牌组时使用的 30 张牌。')+'点「导入选牌」可先检查牌组。';
 }
 function deckTransfer(){
  const deck=[...draft.ids],code=R.deckCode(deck);
  const content='<div class="join-form deck-transfer">'+
-  '<strong class="gold">当前选择 · '+deck.length+' 张</strong>'+
-  (code?'<div class="code-input"><input aria-label="当前牌组码" id="export-code" readonly value="'+code+'">'+btn('copy-deck','复制','copy')+'</div>':
+  '<div class="transfer-share"><div class="spread"><strong class="gold">当前选择 · '+deck.length+' 张</strong>'+
+  (code?btn('copy-deck','复制','copy'):'')+'</div>'+
+  (code?'<input aria-label="当前牌组码" id="export-code" readonly value="'+code+'">':
    '<small>当前选择还不能生成牌组码。'+text(R.checkDeck(deck))+'。</small>')+
-  '<small id="copy-message" role="status">牌组码只包含选中的牌，可以发给朋友，或带到其他设备使用。</small>'+
-  '<div class="or">导入到第 '+(draft.index+1)+' 套</div>'+
-  '<div class="example-packs"><small>试用牌组</small>'+btn('sample-six','10 · 6 · J · K')+btn('sample-boss','庄家基础牌组')+'</div>'+
+  '<small id="copy-message" role="status">牌组码只包含选中的牌，可发给朋友或带到其他设备。</small></div>'+
+  '<div class="transfer-load"><div class="or">试用牌组 · 导入到第 '+(draft.index+1)+' 套</div>'+
+  '<div class="example-packs" role="group" aria-label="试用牌组">'+
+     rivals.samples.map(x=>btn('sample-'+x.id,x.name)).join('')+'</div>'+
   '<input aria-label="导入牌组码" id="import-code" placeholder="在此粘贴 CV1 开头的牌组码" autocomplete="off" spellcheck="false" maxlength="128">'+
   '<small id="import-message" role="status">仅替换编辑中的选牌。点「保存并使用」才会写入本机。</small>'+
-  '<div class="cluster end">'+btn('dismiss','返回')+'<button data-do="import-deck" class="btn primary" disabled>导入选牌</button></div></div>';
- openBox('牌组码',content,{kind:'narrow'});
+  '<div class="cluster end">'+btn('dismiss','返回')+'<button data-do="import-deck" class="btn primary" disabled>导入选牌</button></div></div></div>';
+ openBox('牌组码',content,{kind:'narrow transfer-dialog'});
  const source=$('export-code'),field=$('import-code'),save=one('[data-do="import-deck"]');
  source?.addEventListener('focus',()=>source.select());
  field.addEventListener('input',()=>{
    const ids=R.readDeckCode(field.value);
    save.disabled=!ids;
    const result=$('import-message');
+   const code=ids&&R.deckCode(ids);
+   const sample=ids&&rivals.samples.find(x=>R.deckCode(x.cards)===code);
+   for(const button of all('.example-packs button',panel))
+     button.setAttribute('aria-pressed',String(!!sample&&button.dataset.do==='sample-'+sample.id));
    result.className=ids?'mint':field.value.trim()?'coral':'';
-   result.textContent=ids?'共 '+ids.length+' 张，数字牌 '+R.countNumbers(ids)+' 张。导入后请保存。':
+   result.textContent=sample?sample.hint:ids?'共 '+ids.length+' 张，数字牌 '+R.countNumbers(ids)+' 张。导入后请保存。':
      field.value.trim()?'牌组码无效，请检查是否复制完整。':'仅替换编辑中的选牌。点「保存并使用」才会写入本机。';
  });
  field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&!save.disabled)save.click()});
@@ -988,7 +1019,7 @@ function importDeck(){
 }
 function editAction(act){
  if(act==='deck-code'){deckTransfer();return}
- if(act==='sample-six'||act==='sample-boss'){fillExample(act.slice(7));return}
+ if(act.startsWith('sample-')){fillExample(act.slice(7));return}
  if(act==='import-deck'){importDeck();return}
  if(act==='leave'){
   if(dirty())confirmBox(returnFromLibrary?'返回开局设置？':'返回主菜单？','这次还没有保存的改动将被放弃。','放弃改动',finishLibrary);
@@ -1000,7 +1031,7 @@ function editAction(act){
    if(R.checkDeck(cards)||!label)return;
    pref.active=draft.index;pref.slots[draft.index]={label,cards};
    savePref();finishLibrary(true);
-   if(persist&&!panel.open)toast(g&&!R.over(g)?'牌组已保存，从下一局开始使用':'已使用「'+label+'」 · '+cards.length+' 张');
+   if(persist&&!panel.open)toast(g&&!R.over(g)?'已保存。回主菜单新开对局时使用':'已使用「'+label+'」 · '+cards.length+' 张');
    return;
  }
  if(act==='resetDeck'||act==='clearDeck'){

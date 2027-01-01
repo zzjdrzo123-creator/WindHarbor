@@ -15,6 +15,7 @@ export const publicFiles={
   'engine.js':'text/javascript; charset=utf-8',
   'art.js':'text/javascript; charset=utf-8',
   'ai.js':'text/javascript; charset=utf-8',
+  'rivals.js':'text/javascript; charset=utf-8',
   'market.js':'text/javascript; charset=utf-8',
   'market-ui.js':'text/javascript; charset=utf-8',
   'market.css':'text/css; charset=utf-8',

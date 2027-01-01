@@ -8,12 +8,15 @@ import assert from 'node:assert/strict';
 import {R,random} from '../tests/support.mjs';
 import makeBot from '../ai.js';
 import makeMarket from '../market.js';
+import makeRivals from '../rivals.js';
 
 const baseline='884aff395baab15e9c4bd5d559742efe77d20de1';
-const sets=['adaptive','equal','market','rush','base','long'];
+const sets=['adaptive','equal','market','rush','base','long','rotation','rotation-rush','rotation-long'];
 const M=makeMarket(R);
 const cards=spec=>Object.entries(spec).flatMap(([r,n])=>R.pool.filter(c=>c.r===+r).slice(0,n).map(c=>c.id));
-function lineups(scenario,level,seed,next,old){
+function lineups(mode,level,seed,index,next,old){
+  const rotating=mode.startsWith('rotation');
+  const scenario=mode==='rotation'?'adaptive':mode.replace(/^rotation-/,'');
   const original=level===3?old.championDeck():R.base();
   if(scenario==='market'){
     const rng=random(seed^0x4395ce1);
@@ -30,12 +33,18 @@ function lineups(scenario,level,seed,next,old){
   if(scenario==='base')return [R.base(),R.base()];
   const their=scenario==='rush'?cards({6:6,10:8,11:8,13:8}):
     scenario==='long'?cards({6:5,7:4,8:6,9:5,10:6,11:8,13:8,14:4}):original;
+  if(rotating){
+    // Stratify the comparison: each profile gets the same number of
+    // paired seats, with a different deal every time it is used.
+    const options=makeRivals(R,next).options(level,R.composition(their));
+    return [options[index%options.length].cards,their];
+  }
   return [next.deck(level,R.composition(their)),their];
 }
 
 function playPair(task,bots){
   const {seed,scenario,level}=task;
-  const pair=lineups(scenario,level,seed,...bots);
+  const pair=lineups(scenario,level,seed,task.index,...bots);
   for(const d of pair)assert.equal(R.checkDeck(d),'');
   const game=(starter)=>{
     // Two independent shuffle streams. Exchange streams and move order.
@@ -68,7 +77,9 @@ function summarize(all,scenarios){
     const games=rows.flatMap(x=>x.games),won=games.filter(x=>x.winner===0);
     const draws=games.filter(x=>x.winner===null).length;
     const times=games.flatMap(x=>x.times).sort((a,b)=>a-b);
-    return {scenario,level,sizes:rows[0].sizes,wins:won.length,draws,losses:games.length-won.length-draws,
+    const sizes=scenario.startsWith('rotation')?
+      [...new Set(rows.map(r=>r.sizes.join('/')))].sort():rows[0].sizes;
+    return {scenario,level,sizes,wins:won.length,draws,losses:games.length-won.length-draws,
       first:won.filter(x=>x.starter===0).length,second:won.filter(x=>x.starter===1).length,
       points:100*(won.length+.5*draws)/games.length,
       meanLength:average(games.map(x=>x.steps)),nodes:average(games.flatMap(x=>x.nodes)),
@@ -83,10 +94,11 @@ if(isMainThread){
   assert.ok(Number.isSafeInteger(seed)&&seed>=0&&seed<=0xffffffff);
   assert.ok(Number.isInteger(jobs)&&jobs>=1&&jobs<=64);
   assert.ok(scenarios.every(x=>sets.includes(x))&&new Set(scenarios).size===scenarios.length);
+  if(scenarios.some(x=>x.startsWith('rotation')))assert.equal(pairs%4,0,'use a multiple of four pairs for rotation');
   const old=execFileSync('git',['show',baseline+':ai.js'],{encoding:'utf8',cwd:new URL('../',import.meta.url)});
   const tasks=[];
   for(let i=0;i<pairs;i++)for(const scenario of scenarios)for(let level=0;level<4;level++)
-    tasks.push({scenario,level,seed:(seed+Math.imul(i,0x9e3779b9))>>>0});
+    tasks.push({scenario,level,index:i,seed:(seed+Math.imul(i,0x9e3779b9))>>>0});
   const results=[];let index=0;
   async function startWorker(){
     const worker=new Worker(new URL(import.meta.url),{workerData:old});
